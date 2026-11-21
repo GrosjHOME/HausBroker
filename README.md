@@ -46,6 +46,12 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/pv/leistung` | **nein** | aktuelle PV-Leistung in W, z. B. `2400` (`0` nachts), alle 2 s | PV-Anlage → Boilersteuerung |
 | `haus/pv/energie/tag` `…/monat` `…/jahr` `…/gestern` `…/letzter_monat` | ja | Energie in kWh, eine Nachkommastelle, einmal pro Minute | PV-Anlage |
 | `haus/pv/online` | ja | `1` / `0` (Last Will) | PV-Anlage |
+| `haus/pv/wr5/tracker1/spannung_v` … `haus/pv/wr6/tracker3/spannung_v` | ja | Spannung je MPP-Tracker in V (eine Nachkommastelle), einmal pro Minute; 6 Topics (WR 5 und 6, Tracker 1–3) | PV-Anlage |
+| `haus/pv/wr5/tracker1/strom_a` … `haus/pv/wr6/tracker3/strom_a` | ja | Strom je MPP-Tracker in A (eine Nachkommastelle), einmal pro Minute; 6 Topics | PV-Anlage |
+| `haus/pv/dc_spannung_mittel_v` `haus/pv/sd_ok` | ja | mittlere Tracker-Spannung beider WR in V (ThingSpeak Feld 8) bzw. `1` = SD-Karte in Ordnung (Feld 7) | PV-Anlage |
+| `haus/pv/energie/gesamt` `…/letztes_jahr` | ja | Gesamtertrag seit Inbetriebnahme bzw. Ertrag letztes Jahr in kWh | PV-Anlage |
+| `haus/pv/kommunikationsfehler_heute` | ja | Anzahl Kommunikationsfehler mit den Wechselrichtern heute | PV-Anlage |
+| `haus/pv/tagesmittel/wr5/tracker1/strom_a` … `…/wr6/tracker3/strom_a` `haus/pv/tagesmittel/pac_w` | ja | Tages-Mittelwerte 11–13 Uhr (wie ThingSpeak Kanal 2): Strom je Tracker in A, mittlere Leistung in W; einmal pro Tag nach 13 Uhr | PV-Anlage |
 | `haus/boiler/online` | ja | `1` / `0` (Last Will) | Boilersteuerung |
 | `haus/boiler/temp_mitte` `…/temp_unten` | ja | Boilertemperatur in °C, eine Nachkommastelle, einmal pro Minute (bei Sensorfehler nicht gesendet) | Boilersteuerung |
 | `haus/boiler/ladeleistung` | ja | aktuelle Ladestufe in W (`0` / `1000` / `1800` / `4000`) | Boilersteuerung |
