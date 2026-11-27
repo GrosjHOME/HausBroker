@@ -1,0 +1,16 @@
+[Unit]
+Description=HausBroker-Logger (MQTT -> SQLite auf USB-Stick)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hausbroker
+EnvironmentFile=/etc/hausbroker/logger.env
+ExecStart=/usr/bin/python3 /opt/hausbroker/logger/hausbroker_logger.py
+# Ohne eingehaengten Stick beendet sich der Logger nicht: er puffert im Speicher und versucht es beim naechsten Takt wieder
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

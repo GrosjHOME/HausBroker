@@ -154,8 +154,8 @@ cd HausBroker
 sudo ./setup.sh
 ```
 
-`setup.sh` installiert Mosquitto und die Bridge, legt die MQTT-Benutzer an
-(`bridge` mit Zufallspasswort, `heizung`, `pv`, `boiler`, `pumpwerk`, `wallbox` und `stefan` fragt es
+`setup.sh` installiert Mosquitto, die Bridge und den Logger, legt die MQTT-Benutzer an
+(`bridge` und `logger` mit Zufallspasswort, `heizung`, `pv`, `boiler`, `pumpwerk`, `wallbox` und `stefan` fragt es
 nach; bereits vorhandene Benutzer bleiben unverändert) und startet beide
 Dienste. Es darf mehrfach laufen. Jedes Passwort kommt in die `Secrets.h` der
 jeweiligen Steuerung.
@@ -183,7 +183,84 @@ der Dienst `hausbroker-web` (Python, Port 8080); sie verbindet sich per WebSocke
 Fremde Web-Clients über HTTPS (z. B. MQTTX Web) funktionieren nicht, weil sie kein
 unverschlüsseltes `ws://` öffnen dürfen.
 
+**Historie:** Der Logger speichert jede Änderung aller MQTT-Werte in SQLite auf einem USB-Stick (Abschnitt «Logger»).
+
 Updates: `cd HausBroker && git pull && sudo ./setup.sh`.
+
+## Logger: alle MQTT-Werte in SQLite auf dem USB-Stick
+
+Der Dienst `hausbroker-logger` (`logger/hausbroker_logger.py`) abonniert `haus/#` und schreibt **jede
+Änderung** eines Werts mit Zeitstempel in eine SQLite-Datenbank auf einem USB-Stick. Mosquitto selbst
+behält nur den letzten Wert je Topic; diese Historie gibt es sonst nirgends (ThingSpeak hat nur die
+dort gesendeten Felder, die SD-Karten der Arduinos nur ihre eigenen Werte).
+
+- **Nur Änderungen:** Gleiche Werte nacheinander gibt es nur einmal (zum Beispiel `haus/pv/leistung` nachts
+  `0`, oder eine unveränderte Temperatur, die alle 5 s neu gesendet wird). Ein Wert gilt bis zur nächsten
+  Zeile desselben Topics. Alles andere wird gespeichert, auch Texte, JSON (Pumpwerk-Ereignisse) und
+  Online-/Offline-Wechsel.
+- **Alle 10 Minuten:** Die Änderungen werden im Speicher gesammelt und alle `LOG_INTERVALL_S` (600 s) in einem
+  Rutsch geschrieben. Das schont den Stick. Bei einem Stromausfall gehen höchstens die letzten 10 Minuten
+  verloren.
+- **Der Stick wird nie umgangen:** Fehlt der Stick (oder ist er nicht schreibbar), schreibt der Logger
+  **nicht** auf die SD-Karte, sondern puffert im Speicher (höchstens 500'000 Änderungen) und holt es beim
+  nächsten Takt nach.
+- **Lesen, nicht schreiben:** MQTT-Benutzer `logger` mit `topic read haus/#`. `setup.sh` legt ihn mit
+  Zufallspasswort an (Datei `/etc/hausbroker/logger.env`).
+- **Zeitstempel:** Empfangszeit auf dem Pi in ms (UTC). Beim Start des Loggers kommen die Retained-Werte sofort;
+  unterscheiden sie sich vom letzten gespeicherten Wert, werden sie mit der Startzeit gespeichert.
+- **Menge:** Je nachdem, wie oft sich Werte ändern (PV-Leistung alle 2 s, Heizungs-Temperaturen alle 5 s), ist
+  mit grob 10–30 MB pro Tag zu rechnen, also einige GB pro Jahr. `LOG_MAX_TAGE` löscht ältere Einträge
+  (Standard `0` = nie).
+
+### USB-Stick einrichten (einmalig)
+
+SQLite läuft direkt auf dem Stick. Er sollte **ext4** haben (FAT/exFAT hat keine Dateirechte und taugt für
+SQLite schlecht). **Achtung: `mkfs` löscht alles auf dem Stick.**
+
+```bash
+lsblk                                         # Stick finden, z. B. /dev/sda (den richtigen Namen prüfen!)
+sudo mkfs.ext4 -L hausbroker /dev/sda1        # nur wenn der Stick leer sein darf
+sudo mkdir -p /mnt/hausbroker-usb
+sudo blkid /dev/sda1                          # UUID notieren
+echo 'UUID=<uuid> /mnt/hausbroker-usb ext4 defaults,nofail,noatime 0 2' | sudo tee -a /etc/fstab
+sudo mount /mnt/hausbroker-usb
+sudo chown hausbroker:hausbroker /mnt/hausbroker-usb
+sudo systemctl restart hausbroker-logger
+```
+
+`nofail` sorgt dafür, dass der Pi auch ohne Stick bootet. Danach prüfen:
+
+```bash
+systemctl status hausbroker-logger
+journalctl -u hausbroker-logger -f            # nach 10 min: "123 Aenderungen gespeichert"
+```
+
+### Daten ansehen
+
+```bash
+sqlite3 -header -column /mnt/hausbroker-usb/hausbroker.sqlite \
+  "SELECT zeit, wert FROM verlauf WHERE topic = 'haus/heizung/kessel_oben_c' ORDER BY ts_ms DESC LIMIT 20;"
+sqlite3 /mnt/hausbroker-usb/hausbroker.sqlite \
+  "SELECT topic, COUNT(*) FROM verlauf GROUP BY topic ORDER BY 2 DESC;"
+```
+
+Die Tabelle `werte` (`topic_id`, `ts` in ms, `wert`) ist die Rohdaten-Tabelle, `topics` übersetzt die Namen,
+die Sicht `verlauf` zeigt beides lesbar mit Ortszeit. Zahlen sind als Zahl gespeichert (auswertbar mit `AVG`,
+`MAX`), Texte als Text.
+
+### Sicherung
+
+Die Datenbank sollte zusätzlich kopiert werden, denn auch ein Stick kann ausfallen und ein Stromausfall kann
+die Datei beschädigen. Eine konsistente Kopie im laufenden Betrieb (nicht die Datei einfach kopieren, es gibt
+daneben `-wal`/`-shm`):
+
+```bash
+sqlite3 /mnt/hausbroker-usb/hausbroker.sqlite ".backup '/tmp/hausbroker-sicherung.sqlite'"
+```
+
+Die Kopie kann dann zum Beispiel mit `scp` auf den PC geholt werden.
+
+Tests ohne Broker: `python tests/logger_test.py`.
 
 ## SD-Karte
 

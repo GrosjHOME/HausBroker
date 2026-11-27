@@ -5,6 +5,10 @@
 user bridge
 topic readwrite haus/#
 
+# Logger (Raspberry Pi): liest alles unter haus/ und speichert jede Aenderung in SQLite (USB-Stick), schreibt nichts
+user logger
+topic read haus/#
+
 # Austragungssteuerung (Arduino Mega Heizung)
 user heizung
 topic read haus/heizung/asche

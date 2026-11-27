@@ -9,7 +9,7 @@ REPO="$(cd "$(dirname "$0")" && pwd)"
 
 echo "== Pakete"
 apt-get update -q
-apt-get install -y -q mosquitto mosquitto-clients python3-paho-mqtt
+apt-get install -y -q mosquitto mosquitto-clients python3-paho-mqtt sqlite3
 
 echo "== SD-Karte schonen: Systemjournal nur im RAM"
 mkdir -p /etc/systemd/journald.conf.d
@@ -45,6 +45,15 @@ if [ ! -f "$ENVF" ]; then
 else
   benutzer_anlegen bridge "$(sed -n 's/^MQTT_PASS=//p' "$ENVF")"
 fi
+# Logger (MQTT -> SQLite auf USB-Stick): eigener Benutzer "logger" (nur lesen) mit Zufallspasswort
+LENV=/etc/hausbroker/logger.env
+if [ ! -f "$LENV" ]; then
+  LOGGER_PW="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+  sed "s/^MQTT_PASS=.*/MQTT_PASS=$LOGGER_PW/" "$REPO/logger/logger.env.example" > "$LENV"
+  benutzer_anlegen logger "$LOGGER_PW"
+else
+  benutzer_anlegen logger "$(sed -n 's/^MQTT_PASS=//p' "$LENV")"
+fi
 # Neue Einstellungen in eine bestehende bridge.env nachtragen (die Datei wird sonst nie ueberschrieben)
 if ! grep -q '^PUMPWERK_URL=' "$ENVF"; then
   {
@@ -74,6 +83,19 @@ systemctl daemon-reload
 systemctl enable hausbroker-bridge
 systemctl restart hausbroker-bridge
 
+echo "== Logger (SQLite auf USB-Stick)"
+install -d /opt/hausbroker/logger
+install -m 755 "$REPO/logger/hausbroker_logger.py" /opt/hausbroker/logger/
+chown root:hausbroker "$LENV"; chmod 640 "$LENV"
+install -m 644 "$REPO/systemd/hausbroker-logger.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable hausbroker-logger
+systemctl restart hausbroker-logger
+LOG_MOUNT="$(sed -n 's/^LOG_MOUNT=//p' "$LENV")"
+if [ -n "$LOG_MOUNT" ] && ! mountpoint -q "$LOG_MOUNT"; then
+  echo "Hinweis: $LOG_MOUNT ist nicht eingehaengt - der Logger puffert nur im Speicher. USB-Stick einrichten: README, Abschnitt Logger."
+fi
+
 echo "== Weboberflaeche (Port 8080)"
 install -d -m 755 /opt/hausbroker/web
 install -m 644 "$REPO/web/index.html" /opt/hausbroker/web/index.html
@@ -84,7 +106,7 @@ systemctl restart hausbroker-web
 
 echo
 echo "Fertig. Pruefen:"
-echo "  systemctl status mosquitto hausbroker-bridge hausbroker-web"
+echo "  systemctl status mosquitto hausbroker-bridge hausbroker-logger hausbroker-web"
 echo "  Browser: http://hausbroker.local:8080/"
 echo "  journalctl -u hausbroker-bridge -f"
 echo "  mosquitto_sub -h localhost -u stefan -P <passwort> -t 'haus/#' -v"
