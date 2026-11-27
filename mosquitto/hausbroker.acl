@@ -9,6 +9,25 @@ topic readwrite haus/#
 user heizung
 topic read haus/heizung/asche
 topic readwrite haus/heizung/online
+# Messwerte und Zustaende (einzeln aufgefuehrt, damit haus/heizung/asche nicht ueberschrieben werden kann)
+topic write haus/heizung/kessel_oben_c
+topic write haus/heizung/kessel_mitte_c
+topic write haus/heizung/temp_vor_bunker_c
+topic write haus/heizung/kessel_min_c
+topic write haus/heizung/kessel_max_c
+topic write haus/heizung/fuellstand_prozent
+topic write haus/heizung/abgas_c
+topic write haus/heizung/austragung_status
+topic write haus/heizung/austragung_ein
+topic write haus/heizung/austragung_automat
+topic write haus/heizung/austragung_hand
+topic write haus/heizung/fuellmode
+topic write haus/heizung/stoerung_zu_lange
+topic write haus/heizung/stoerung_wenig_schnitzel
+topic write haus/heizung/stoerung_kessel_kalt
+topic write haus/heizung/stoerung_uebertemperatur
+topic write haus/heizung/asche_leeren
+topic write haus/heizung/sd_ok
 
 # PV-Anlage (Arduino Mega): schreibt Leistung und Energiewerte (und ihr Online-Topic samt Last Will)
 user pv

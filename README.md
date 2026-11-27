@@ -43,6 +43,13 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/bridge/online` | ja | `1` / `0` (Last Will) | Bridge |
 | `haus/bridge/ereignisse_offen` | ja | Anzahl Pumpwerk-Ereignisse, die noch nicht an Val Town gesendet sind (`0` = alles gesendet) | Bridge |
 | `haus/heizung/online` | ja | `1` / `0` (Last Will) | Austragungssteuerung |
+| `haus/heizung/kessel_oben_c` `…/kessel_mitte_c` `…/temp_vor_bunker_c` `…/kessel_min_c` `…/kessel_max_c` `…/abgas_c` | ja | Temperatur in °C, eine Nachkommastelle, alle 5 s (Lesezyklus der Sensoren); Min/Max seit letztem Reset | Austragungssteuerung |
+| `haus/heizung/fuellstand_prozent` | ja | Schnitzel-Füllstand Tagesbunker in %, eine Nachkommastelle, alle 5 s | Austragungssteuerung |
+| `haus/heizung/austragung_status` | ja | Klartext: `aus`, `automat_bereit`, `automat_wenig`, `automat_normal`, `automat_viel`, `hand_ein`, `stoerung_zu_lange`; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/heizung/austragung_ein` `…/austragung_automat` `…/austragung_hand` | ja | `1` / `0`: Motor läuft, Schalter Automatik, Schalter Hand; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/heizung/fuellmode` | ja | `WENIG` / `NORMAL` / `VIEL` (Poti), sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/heizung/stoerung_zu_lange` `…/stoerung_wenig_schnitzel` `…/stoerung_kessel_kalt` `…/stoerung_uebertemperatur` `…/asche_leeren` | ja | `1` / `0`: Störungen bzw. Hinweis; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/heizung/sd_ok` | ja | `1` / `0`: SD-Karte in Ordnung; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/pv/leistung` | **nein** | aktuelle PV-Leistung in W, z. B. `2400` (`0` nachts), alle 2 s | PV-Anlage → Boilersteuerung |
 | `haus/pv/energie/tag` `…/monat` `…/jahr` `…/gestern` `…/letzter_monat` | ja | Energie in kWh, eine Nachkommastelle, einmal pro Minute | PV-Anlage |
 | `haus/pv/online` | ja | `1` / `0` (Last Will) | PV-Anlage |
