@@ -48,7 +48,12 @@ user pumpwerk
 topic write haus/pumpwerk/#
 
 # Wallbox-Steuerung (Arduino Mega, Weidmueller): schreibt ihre Werte unter haus/wallbox/# (inkl. online + Last Will)
+# und liest PV- und Boilerleistung als Regelgroessen (Rueckfall ThingSpeak, wenn nichts Frisches kommt)
 user wallbox
+topic read haus/pv/leistung
+topic read haus/pv/online
+topic read haus/boiler/ladeleistung
+topic read haus/boiler/online
 topic write haus/wallbox/#
 
 # Zum Mitlesen und Testen (mosquitto_sub auf dem Pi oder am PC)
