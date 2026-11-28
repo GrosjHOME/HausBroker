@@ -1,0 +1,14 @@
+[Unit]
+Description=ID.3-Ladezustand von Tibber nach ThingSpeak (ein Lauf)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hausbroker
+EnvironmentFile=/etc/hausbroker/tibber.env
+# Der Token wechselt bei jedem Refresh; die Statusdatei liegt hier (Rechte 700, nur der Dienst-Benutzer)
+StateDirectory=hausbroker-tibber
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/hausbroker/tibber/tibber_poller.py
+TimeoutStartSec=120

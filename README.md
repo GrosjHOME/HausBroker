@@ -286,6 +286,49 @@ Später, wenn alles läuft, eine der beiden Varianten:
   `vcgencmd otp_dump | grep 17:` (→ `17:3020000a`), Zeile wieder entfernen.
   Das ist endgültig, der Pi bootet danach aber weiterhin auch von SD.
 
+## ID.3-Ladezustand von Tibber (Pi-Poller)
+
+`tibber/tibber_poller.py` liest den Ladezustand des VW ID.3 über die Tibber Data API und schreibt ihn in
+ThingSpeak-Kanal 3514838, mit denselben Feldern wie bisher (das Dashboard bleibt unverändert). Es ersetzt den
+Val-Town-Poller `id3.ts`: Val Town bekommt von Tibber seit kurzem nur noch `403 Forbidden`, und Val Town
+schaltet 2027 ab. Der Poller braucht nur Python 3 (Standardbibliothek). Ein Lauf alle 15 Minuten über
+`systemd/hausbroker-tibber.timer`.
+
+Tibber-Refresh-Tokens sind Einmal-Tokens: Jeder Refresh liefert einen neuen, der alte stirbt. Der neue Token
+wird deshalb sofort und atomar nach `/var/lib/hausbroker-tibber/tibber_token.json` geschrieben (Rechte 600).
+`TIBBER_REFRESH_TOKEN` aus der Env-Datei dient nur für Start bzw. Neustart. Ein gültiger Access-Token wird
+zwischengespeichert und nicht bei jedem Lauf neu geholt.
+
+**Einrichten** (einmalig, auf dem Pi, im geklonten Repo; ersetzt `setup.sh` nicht):
+
+```bash
+sudo install -d /opt/hausbroker/tibber
+sudo install -m 755 tibber/tibber_poller.py /opt/hausbroker/tibber/
+sudo install -m 640 -o root -g hausbroker tibber/tibber.env.example /etc/hausbroker/tibber.env
+sudo nano /etc/hausbroker/tibber.env      # Client-ID, Secret, frischer Refresh-Token, ThingSpeak-Key
+sudo install -d -o hausbroker -g hausbroker -m 700 /var/lib/hausbroker-tibber
+sudo install -m 644 systemd/hausbroker-tibber.service systemd/hausbroker-tibber.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+```
+
+**Erst testen, dann einschalten:** Der Probelauf mit `--dry-run` liest von Tibber (und rotiert dabei den Token,
+der neue wird gespeichert), schreibt aber nichts nach ThingSpeak.
+
+```bash
+sudo -u hausbroker bash -c 'set -a; . /etc/hausbroker/tibber.env; set +a; STATE_DIRECTORY=/var/lib/hausbroker-tibber python3 /opt/hausbroker/tibber/tibber_poller.py --dry-run'
+```
+
+Zeigt die Ausgabe `OK mit …` und `SoC=…`, den Timer einschalten (der erste echte Lauf schreibt nach ThingSpeak):
+
+```bash
+sudo systemctl enable --now hausbroker-tibber.timer
+```
+
+Den Val-Town-Poller `id3.ts` danach ausschalten, damit es nur noch einen Schreiber auf den Kanal gibt.
+Schlägt der Token fehl: neuen mit `StefansHomeDashboard/scripts/tibber_token_neu.ps1` erzeugen, in
+`tibber.env` eintragen und die Statusdatei löschen (`sudo rm /var/lib/hausbroker-tibber/tibber_token.json`).
+Tests: `python tests/tibber_test.py`.
+
 ## Nächste Schritte
 
 1. Weitere Steuerungen publizieren ihre Messwerte zusätzlich per MQTT
