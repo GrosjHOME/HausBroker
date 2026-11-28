@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """VW ID.3 Ladezustand via Tibber Data API -> ThingSpeak-Kanal 3514838 (E-Auto).
 
-Laeuft auf dem Raspberry Pi als Einzel-Lauf (systemd-Timer alle 15 min), ersetzt den
+Laeuft auf dem Raspberry Pi als Einzel-Lauf (systemd-Timer alle 5 min), ersetzt den
 Val-Town-Poller id3.ts (Val Town liefert von Tibber nur noch 403 und schaltet 2027 ab).
 Dieselben ThingSpeak-Felder wie bisher, das Dashboard braucht keine Aenderung:
   field1 SoC %, field2 Reichweite km, field4 Ziel-SoC %, field5 Laden (1/0),

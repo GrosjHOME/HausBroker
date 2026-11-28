@@ -291,7 +291,7 @@ Später, wenn alles läuft, eine der beiden Varianten:
 `tibber/tibber_poller.py` liest den Ladezustand des VW ID.3 über die Tibber Data API und schreibt ihn in
 ThingSpeak-Kanal 3514838, mit denselben Feldern wie bisher (das Dashboard bleibt unverändert). Es ersetzt den
 Val-Town-Poller `id3.ts`: Val Town bekommt von Tibber seit kurzem nur noch `403 Forbidden`, und Val Town
-schaltet 2027 ab. Der Poller braucht nur Python 3 (Standardbibliothek). Ein Lauf alle 15 Minuten über
+schaltet 2027 ab. Der Poller braucht nur Python 3 (Standardbibliothek). Ein Lauf alle 5 Minuten über
 `systemd/hausbroker-tibber.timer`.
 
 Tibber-Refresh-Tokens sind Einmal-Tokens: Jeder Refresh liefert einen neuen, der alte stirbt. Der neue Token

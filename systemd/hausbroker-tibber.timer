@@ -1,9 +1,9 @@
 [Unit]
-Description=ID.3-Ladezustand von Tibber alle 15 Minuten abfragen
+Description=ID.3-Ladezustand von Tibber alle 5 Minuten abfragen
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=15min
+OnUnitActiveSec=5min
 # Zeitversatz abseits der Viertelstunden-Marken (:00/:15/:30/:45)
 RandomizedDelaySec=60
 AccuracySec=30s
