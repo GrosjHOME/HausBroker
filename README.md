@@ -16,7 +16,7 @@ und sprechen deshalb nur noch mit dem lokalen Broker.
                 └────────┬─────────┘
                          │ MQTT (Heimnetz, ohne TLS)
         ┌────────────────┼────────────────┐
-  Austragungssteuerung, Boiler, PV, Pumpwerk  (Wallbox: offen)
+  Austragungssteuerung, Boiler, PV, Pumpwerk, Wallbox
 ```
 
 Die Bridge arbeitet in beide Richtungen: Sie holt Werte aus Val Town und stellt sie lokal bereit
@@ -79,6 +79,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/wallbox/ladestrom_vorgabe_a` `…/timeout_ms` | ja | Stromvorgabe an die Wallbox in A (eine Nachkommastelle) bzw. Timeout in ms (field6/5) | Wallbox-Steuerung |
 | `haus/wallbox/fahrzeugstatus` `…/status` | ja | `65` / `66` / `67` = A / B / C (IEC 61851, field8) und Klartext `Getrennt` / `Laedt nicht` / `Laedt`; wird bei jedem Wechsel sofort gesendet | Wallbox-Steuerung |
 | `haus/wallbox/phasen` `…/pv_leistung_w` `…/boiler_leistung_w` `…/reserve_leistung_w` `…/energie_ladevorgang_roh` | ja | `1` oder `3` Phasen; PV-, Boiler- und Reserveleistung in W, mit denen gerechnet wurde; Energie des Ladevorgangs unverändert aus Register 430/431 (Einheit ungeklärt) | Wallbox-Steuerung |
+| `haus/wallbox/pv_quelle` | ja | `mqtt` oder `thingspeak`: woher die PV-Leistung des letzten Regelzyklus kam | Wallbox-Steuerung |
 | `haus/wallbox/online` | ja | `1` / `0` (Last Will) | Wallbox-Steuerung |
 
 `prozent` und `tage_bis_voll`: `-1` = unbekannt (keine Prognose, ausserhalb
@@ -100,6 +101,11 @@ ist. Sonst (Broker weg, PV-Steuerung weg, Netz gestört) liest sie den Wert
 wie bisher von **ThingSpeak** (Kanal 172430, Feld 1). Beide Wege sind
 unabhängig: Fällt der Pi aus, ändert sich für den Boiler nichts ausser der
 Quelle; sie steht im ThingSpeak-Status des Boiler-Kanals.
+
+Die Wallbox-Steuerung macht es genauso, für **PV- und Boilerleistung**: zuerst vom Broker
+(`haus/pv/leistung`, höchstens 30 s alt; `haus/boiler/ladeleistung`, höchstens 150 s alt; jeweils nur, wenn
+`…/online` nicht `0` ist), sonst Rückfall auf ThingSpeak. Die Quelle der PV-Leistung steht in
+`haus/wallbox/pv_quelle`. Dafür darf der Benutzer `wallbox` in der ACL diese vier Topics lesen.
 
 ### Pumpwerk-Ereignisse nach Val Town
 
@@ -286,7 +292,7 @@ Später, wenn alles läuft, eine der beiden Varianten:
    (PV-Anlage, Boiler, Pumpwerk, Wallbox: erledigt).
 2. Steuerungen, die heute über ThingSpeak Werte anderer Steuerungen holen,
    abonnieren sie lokal, ThingSpeak als Rückfall (Boiler: PV-Leistung,
-   erledigt; Wallbox: offen).
+   erledigt; Wallbox: PV- und Boilerleistung, erledigt).
 3. Die Bridge schreibt an ThingSpeak, die Arduinos nicht mehr. Damit gibt es
    je Kanal nur noch einen Schreiber (kein Zeitlimit-Konflikt), und die Bridge
    kann bei Internet-Ausfall puffern und nachliefern.
