@@ -81,6 +81,9 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/wallbox/phasen` `…/pv_leistung_w` `…/boiler_leistung_w` `…/reserve_leistung_w` `…/energie_ladevorgang_roh` | ja | `1` oder `3` Phasen; PV-, Boiler- und Reserveleistung in W, mit denen gerechnet wurde; Energie des Ladevorgangs unverändert aus Register 430/431 (Einheit ungeklärt) | Wallbox-Steuerung |
 | `haus/wallbox/pv_quelle` | ja | `mqtt` oder `thingspeak`: woher die PV-Leistung des letzten Regelzyklus kam | Wallbox-Steuerung |
 | `haus/wallbox/online` | ja | `1` / `0` (Last Will) | Wallbox-Steuerung |
+| `haus/auto/ladezustand_prozent` `…/ziel_ladezustand_prozent` `…/reichweite_km` | ja | ID.3 über die Tibber Data API: Ladezustand und Ziel-Ladezustand in %, Reichweite in km (ThingSpeak field1/4/2); fehlt ein Wert bei Tibber, wird das Topic nicht gesendet | Tibber-Poller (Pi) |
+| `haus/auto/stecker` `…/laedt` `…/restladezeit_min` | ja | `1` / `0`: Stecker steckt bzw. Fahrzeug lädt; Restladezeit in min, `0` = lädt nicht (field6/5/7) | Tibber-Poller (Pi) |
+| `haus/auto/stand` | ja | Zeitpunkt der letzten erfolgreichen Abfrage (ISO 8601 mit Zeitzone); alle 5 min, so erkennt man alte Werte | Tibber-Poller (Pi) |
 
 `prozent` und `tage_bis_voll`: `-1` = unbekannt (keine Prognose, ausserhalb
 der Heizsaison oder Prognose älter als 120 min), `tage_bis_voll` `0` = jetzt
@@ -291,8 +294,15 @@ Später, wenn alles läuft, eine der beiden Varianten:
 `tibber/tibber_poller.py` liest den Ladezustand des VW ID.3 über die Tibber Data API und schreibt ihn in
 ThingSpeak-Kanal 3514838, mit denselben Feldern wie bisher (das Dashboard bleibt unverändert). Es ersetzt den
 Val-Town-Poller `id3.ts`: Val Town bekommt von Tibber seit kurzem nur noch `403 Forbidden`, und Val Town
-schaltet 2027 ab. Der Poller braucht nur Python 3 (Standardbibliothek). Ein Lauf alle 5 Minuten über
-`systemd/hausbroker-tibber.timer`.
+schaltet 2027 ab. Der Poller braucht Python 3 und für MQTT `python3-paho-mqtt` (installiert `setup.sh`). Ein Lauf
+alle 5 Minuten über `systemd/hausbroker-tibber.timer`.
+
+**MQTT:** Dieselben Werte gehen bei jedem Lauf zusätzlich retained an den lokalen Broker (`haus/auto/…`, Tabelle
+oben). Der Logger sammelt sie dadurch mit, und die Wallbox könnte sie später lesen. ThingSpeak und MQTT werden
+unabhängig voneinander versucht: Fällt eines aus, bekommt das andere trotzdem seinen Wert, der Lauf meldet dann
+aber einen Fehler (`systemctl status hausbroker-tibber`). Der Broker-Benutzer `tibber` darf nur `haus/auto/#`
+schreiben. `setup.sh` legt ihn an und trägt `MQTT_PASS` in `/etc/hausbroker/tibber.env` ein, sobald diese Datei
+existiert. Ohne `MQTT_PASS` wird MQTT einfach übersprungen.
 
 Tibber-Refresh-Tokens sind Einmal-Tokens: Jeder Refresh liefert einen neuen, der alte stirbt. Der neue Token
 wird deshalb sofort und atomar nach `/var/lib/hausbroker-tibber/tibber_token.json` geschrieben (Rechte 600).
@@ -322,6 +332,17 @@ Zeigt die Ausgabe `OK mit …` und `SoC=…`, den Timer einschalten (der erste e
 
 ```bash
 sudo systemctl enable --now hausbroker-tibber.timer
+```
+
+**MQTT nachträglich einschalten** (Poller lief schon): neue Version einspielen, `setup.sh` ausführen (legt den
+Benutzer an, trägt das Passwort ein, lädt die ACL), dann prüfen:
+
+```bash
+git pull
+sudo install -m 755 tibber/tibber_poller.py /opt/hausbroker/tibber/
+sudo ./setup.sh
+sudo systemctl start hausbroker-tibber.service
+mosquitto_sub -h localhost -u stefan -P '<Passwort>' -t 'haus/auto/#' -v -W 5
 ```
 
 Den Val-Town-Poller `id3.ts` danach ausschalten, damit es nur noch einen Schreiber auf den Kanal gibt.

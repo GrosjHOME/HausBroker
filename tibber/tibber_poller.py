@@ -15,6 +15,12 @@ wird der gespeicherte Token abgelehnt, wird er versucht.
 Konfiguration ueber Umgebungsvariablen (EnvironmentFile /etc/hausbroker/tibber.env):
   TIBBER_CLIENT_ID, TIBBER_CLIENT_SECRET, TIBBER_REFRESH_TOKEN, TS_WRITE_KEY
   TIBBER_STATE_FILE  optional, Standard $STATE_DIRECTORY/tibber_token.json
+  MQTT_PASS          Passwort des Broker-Benutzers "tibber" (setup.sh traegt es ein); fehlt es, wird MQTT uebersprungen
+  MQTT_HOST/MQTT_PORT/MQTT_USER  optional (localhost / 1883 / tibber)
+
+Dieselben Werte gehen zusaetzlich retained an den lokalen MQTT-Broker (haus/auto/..., siehe baue_mqtt);
+dort sammelt sie der Logger, und die Wallbox kann sie spaeter lesen. ThingSpeak und MQTT werden
+unabhaengig voneinander versucht.
 Aufruf:  tibber_poller.py [--dry-run]   (--dry-run schreibt nichts nach ThingSpeak)
 """
 import json
@@ -31,6 +37,8 @@ THINGSPEAK_URL = "https://api.thingspeak.com/update"
 TIMEOUT_S = 30
 USER_AGENT = "hausbroker-tibber/1.0"
 ACCESS_PUFFER_S = 120   # Access-Token so viel frueher als abgelaufen behandeln
+MQTT_PRAEFIX = "haus/auto"
+MQTT_TIMEOUT_S = 10
 
 
 class Fehler(Exception):
@@ -188,6 +196,61 @@ def thingspeak(felder):
     return antwort
 
 
+def baue_mqtt(felder, jetzt=None):
+    """Messwerte als (Topic, Nutzlast) fuer den lokalen Broker; fehlende Werte (None) werden ausgelassen.
+    Dieselben Zahlen wie die ThingSpeak-Felder, Namen nach der Konvention der anderen Steuerungen."""
+    zuordnung = (
+        ("ladezustand_prozent", felder["field1"]),
+        ("ziel_ladezustand_prozent", felder["field4"]),
+        ("reichweite_km", felder["field2"]),
+        ("stecker", felder["field6"]),
+        ("laedt", felder["field5"]),
+        ("restladezeit_min", felder["field7"]),
+    )
+    # stand = Zeitpunkt der letzten erfolgreichen Tibber-Abfrage (retained Werte haben sonst kein Alter)
+    stand = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(jetzt))
+    return [(f"{MQTT_PRAEFIX}/{name}", str(wert)) for name, wert in zuordnung if wert is not None] \
+        + [(f"{MQTT_PRAEFIX}/stand", stand)]
+
+
+def neuer_client(client_id):
+    import paho.mqtt.client as mqtt
+    try:
+        return mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+    except AttributeError:
+        return mqtt.Client(client_id=client_id)
+
+
+def mqtt_senden(nachrichten):
+    """Kurz mit dem Broker verbinden, alles retained (QoS 1) senden, trennen.
+    Ohne MQTT_PASS ist MQTT nicht eingerichtet: nichts senden (None). Sonst Anzahl gesendeter Nachrichten."""
+    benutzer = env("MQTT_USER", pflicht=False) or "tibber"
+    passwort = env("MQTT_PASS", pflicht=False)
+    if not passwort:
+        return None
+    host = env("MQTT_HOST", pflicht=False) or "localhost"
+    port = int(env("MQTT_PORT", pflicht=False) or 1883)
+    client = neuer_client("hausbroker-tibber")
+    client.username_pw_set(benutzer, passwort)
+    try:
+        client.connect(host, port, keepalive=30)
+    except OSError as e:
+        raise Fehler(f"MQTT: Broker {host}:{port} nicht erreichbar: {e}") from None
+    client.loop_start()
+    try:
+        infos = [client.publish(topic, nutzlast, qos=1, retain=True) for topic, nutzlast in nachrichten]
+        for info in infos:
+            info.wait_for_publish(timeout=MQTT_TIMEOUT_S)
+        offen = [i for i in infos if not i.is_published()]
+        if offen:
+            raise Fehler(f"MQTT: {len(offen)} von {len(infos)} Nachrichten nicht bestaetigt "
+                         f"(Benutzer {benutzer}, Passwort oder ACL pruefen)")
+        return len(infos)
+    finally:
+        client.loop_stop()
+        client.disconnect()
+
+
 def main(argv):
     trocken = "--dry-run" in argv
     pfad = statusdatei()
@@ -196,13 +259,31 @@ def main(argv):
     if not fahrzeug:
         raise Fehler("Kein Fahrzeug mit Ladezustand gefunden (ID.3 in der Tibber-App verbunden?)")
     felder = baue_felder(fahrzeug)
+    nachrichten = baue_mqtt(felder)
     print(f"SoC={felder['field1']}% Ziel={felder['field4']}% {felder['field2']} km "
           f"Laden={fahrzeug.get('charging.status')} Stecker={fahrzeug.get('connector.status')} "
           f"Restzeit={felder['field7']} min")
     if trocken:
-        print("--dry-run: nichts nach ThingSpeak geschrieben")
+        print("--dry-run: nichts nach ThingSpeak und MQTT geschrieben")
         return 0
-    print("ThingSpeak-Eintrag", thingspeak(felder))
+    # Beide Ziele einzeln versuchen: faellt eines aus, bekommt das andere trotzdem seinen Wert.
+    fehler = []
+    for name, senden in (("ThingSpeak", lambda: "Eintrag " + thingspeak(felder)),
+                         ("MQTT", lambda: mqtt_senden(nachrichten))):
+        try:
+            ergebnis = senden()
+        except Fehler as e:
+            fehler.append(e)
+            print(f"FEHLER {name}: {e}", file=sys.stderr)
+            continue
+        if ergebnis is None:
+            print("MQTT nicht eingerichtet (MQTT_PASS fehlt): uebersprungen")
+        elif name == "MQTT":
+            print(f"MQTT: {ergebnis} Werte retained nach {MQTT_PRAEFIX}/ gesendet")
+        else:
+            print(f"{name}-{ergebnis}")
+    if fehler:
+        raise Fehler("; ".join(str(e) for e in fehler))
     return 0
 
 

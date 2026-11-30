@@ -56,6 +56,10 @@ topic read haus/boiler/ladeleistung
 topic read haus/boiler/online
 topic write haus/wallbox/#
 
+# Tibber-Poller (Raspberry Pi): schreibt den ID.3-Ladezustand unter haus/auto/#
+user tibber
+topic write haus/auto/#
+
 # Zum Mitlesen und Testen (mosquitto_sub auf dem Pi oder am PC)
 user stefan
 topic read haus/#

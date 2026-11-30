@@ -54,6 +54,22 @@ if [ ! -f "$LENV" ]; then
 else
   benutzer_anlegen logger "$(sed -n 's/^MQTT_PASS=//p' "$LENV")"
 fi
+# Tibber-Poller (ID.3 -> haus/auto/...): eigener Benutzer "tibber" (nur haus/auto/# schreiben) mit Zufallspasswort.
+# Die tibber.env legt man von Hand an (README); hier wird nur das MQTT-Passwort nachgetragen.
+TENV=/etc/hausbroker/tibber.env
+if [ -f "$TENV" ]; then
+  if grep -q '^MQTT_PASS=' "$TENV"; then
+    benutzer_anlegen tibber "$(sed -n 's/^MQTT_PASS=//p' "$TENV")"
+  else
+    TIBBER_PW="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    # fuehrender Umbruch: falls die Datei nicht mit einem endet
+    printf '\nMQTT_USER=tibber\nMQTT_PASS=%s\n' "$TIBBER_PW" >> "$TENV"
+    mosquitto_passwd -b "$PASSWD" tibber "$TIBBER_PW"   # setzt das Passwort auch, falls der Benutzer schon existiert
+    echo "   Benutzer tibber angelegt, MQTT_PASS in $TENV eingetragen"
+  fi
+else
+  echo "Hinweis: $TENV fehlt noch (siehe README, ID.3-Ladezustand); danach setup.sh nochmals ausfuehren (MQTT-Benutzer tibber)."
+fi
 # Neue Einstellungen in eine bestehende bridge.env nachtragen (die Datei wird sonst nie ueberschrieben)
 if ! grep -q '^PUMPWERK_URL=' "$ENVF"; then
   {
