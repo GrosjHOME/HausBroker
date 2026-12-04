@@ -38,9 +38,13 @@ user pv
 topic write haus/pv/#
 
 # Boilersteuerung (Arduino Mega): liest die PV-Leistung, schreibt ihre Werte unter haus/boiler/# (inkl. online + Last Will)
+# und im Modus "auto" (haus/prioritaet) die aktuelle Ladeleistung der Wallbox, die er von der PV-Leistung abzieht
 user boiler
 topic read haus/pv/leistung
 topic read haus/pv/online
+topic read haus/prioritaet
+topic read haus/wallbox/ist_leistung_w
+topic read haus/wallbox/online
 topic write haus/boiler/#
 
 # Pumpwerk-Logger (Arduino Mega, Biral HPE Combo): schreibt seine Werte und Ereignisse (inkl. online + Last Will)
@@ -54,6 +58,7 @@ topic read haus/pv/leistung
 topic read haus/pv/online
 topic read haus/boiler/ladeleistung
 topic read haus/boiler/online
+topic read haus/prioritaet
 topic write haus/wallbox/#
 
 # Tibber-Poller (Raspberry Pi): schreibt den ID.3-Ladezustand unter haus/auto/#
@@ -61,6 +66,8 @@ user tibber
 topic write haus/auto/#
 
 # Zum Mitlesen und Testen (mosquitto_sub auf dem Pi oder am PC)
+# stefan setzt ausserdem den Vorrang Boiler/Auto (haus/prioritaet = "boiler" oder "auto"), z. B. ueber die Web-Ansicht
 user stefan
 topic read haus/#
+topic write haus/prioritaet
 topic read $SYS/#

@@ -50,6 +50,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/heizung/fuellmode` | ja | `WENIG` / `NORMAL` / `VIEL` (Poti), sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/heizung/stoerung_zu_lange` `…/stoerung_wenig_schnitzel` `…/stoerung_kessel_kalt` `…/stoerung_uebertemperatur` `…/asche_leeren` | ja | `1` / `0`: Störungen bzw. Hinweis; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/heizung/sd_ok` | ja | `1` / `0`: SD-Karte in Ordnung; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/prioritaet` | ja | **Vorrang Boiler/Auto**, gesetzt per Web-Ansicht oder `mosquitto_pub`: `boiler` (Standard, auch wenn das Topic fehlt) oder `auto`, siehe unten | Benutzer `stefan` → Boiler, Wallbox |
 | `haus/pv/leistung` | **nein** | aktuelle PV-Leistung in W, z. B. `2400` (`0` nachts), alle 2 s | PV-Anlage → Boilersteuerung |
 | `haus/pv/energie/tag` `…/monat` `…/jahr` `…/gestern` `…/letzter_monat` | ja | Energie in kWh, eine Nachkommastelle, einmal pro Minute | PV-Anlage |
 | `haus/pv/online` | ja | `1` / `0` (Last Will) | PV-Anlage |
@@ -67,6 +68,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/boiler/pv_quelle` | ja | `mqtt` oder `thingspeak` | Boilersteuerung |
 | `haus/boiler/voll` | ja | `1` = Boiler voll geladen, sonst `0` | Boilersteuerung |
 | `haus/boiler/sensorfehler` | ja | `1` = Temperatursensor defekt, sonst `0` | Boilersteuerung |
+| `haus/boiler/prioritaet` `…/wallbox_abzug_w` | ja | `boiler` / `auto`: so hat der Boiler im letzten Zyklus gerechnet; im Modus `auto` die Wallbox-Ladeleistung in W, die er von der PV-Leistung abgezogen hat (sonst `0`) | Boilersteuerung |
 | `haus/pumpwerk/betrieb` `…/stoerung` | ja | `1` = Pumpe läuft / Störung aktiv, sonst `0`; wird bei jedem Wechsel sofort gesendet | Pumpwerk-Logger |
 | `haus/pumpwerk/einschaltungen_heute` `…/einschaltungen_gesamt` | ja | Anzahl Einschaltungen (ThingSpeak field2/field4) | Pumpwerk-Logger |
 | `haus/pumpwerk/laufzeit_heute_s` `…/laufzeit_gesamt_s` `…/laufzeit_gesamt_h` | ja | Laufzeit in s bzw. Dezimalstunden mit 3 Stellen (field3/field5) | Pumpwerk-Logger |
@@ -80,6 +82,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/wallbox/fahrzeugstatus` `…/status` | ja | `65` / `66` / `67` = A / B / C (IEC 61851, field8) und Klartext `Getrennt` / `Laedt nicht` / `Laedt`; wird bei jedem Wechsel sofort gesendet | Wallbox-Steuerung |
 | `haus/wallbox/phasen` `…/pv_leistung_w` `…/boiler_leistung_w` `…/reserve_leistung_w` `…/energie_ladevorgang_roh` | ja | `1` oder `3` Phasen; PV-, Boiler- und Reserveleistung in W, mit denen gerechnet wurde; Energie des Ladevorgangs unverändert aus Register 430/431 (Einheit ungeklärt) | Wallbox-Steuerung |
 | `haus/wallbox/pv_quelle` | ja | `mqtt` oder `thingspeak`: woher die PV-Leistung des letzten Regelzyklus kam | Wallbox-Steuerung |
+| `haus/wallbox/prioritaet` | ja | `boiler` / `auto`: so hat die Wallbox im letzten Regelzyklus gerechnet (bei `auto` ist `boiler_leistung_w` = `0`, nichts abgezogen) | Wallbox-Steuerung |
 | `haus/wallbox/online` | ja | `1` / `0` (Last Will) | Wallbox-Steuerung |
 | `haus/auto/ladezustand_prozent` `…/ziel_ladezustand_prozent` `…/reichweite_km` | ja | ID.3 über die Tibber Data API: Ladezustand und Ziel-Ladezustand in %, Reichweite in km (ThingSpeak field1/4/2); fehlt ein Wert bei Tibber, wird das Topic nicht gesendet | Tibber-Poller (Pi) |
 | `haus/auto/stecker` `…/laedt` `…/restladezeit_min` | ja | `1` / `0`: Stecker steckt bzw. Fahrzeug lädt; Restladezeit in min, `0` = lädt nicht (field6/5/7) | Tibber-Poller (Pi) |
@@ -109,6 +112,34 @@ Die Wallbox-Steuerung macht es genauso, für **PV- und Boilerleistung**: zuerst 
 (`haus/pv/leistung`, höchstens 30 s alt; `haus/boiler/ladeleistung`, höchstens 150 s alt; jeweils nur, wenn
 `…/online` nicht `0` ist), sonst Rückfall auf ThingSpeak. Die Quelle der PV-Leistung steht in
 `haus/wallbox/pv_quelle`. Dafür darf der Benutzer `wallbox` in der ACL diese vier Topics lesen.
+
+### Vorrang Boiler/Auto
+
+Beide Steuerungen teilen sich die PV-Leistung. Wer zuerst nimmt, entscheidet `haus/prioritaet`
+(retained, Werte `boiler` oder `auto`). Der Vorrang zieht nur in **eine** Richtung ab, damit sich die
+Regler nicht gegenseitig aufschaukeln:
+
+| Modus | Boiler rechnet mit | Wallbox rechnet mit |
+|---|---|---|
+| `boiler` (Standard, wie bisher) | PV | PV − Boiler − Reserve |
+| `auto` | PV − Ist-Leistung der Wallbox (`haus/wallbox/ist_leistung_w`, höchstens 60 s alt) | PV − Reserve |
+
+- **Umschalten:** in der Web-Ansicht (Knöpfe «Boiler zuerst» / «Auto zuerst», Anmeldung als `stefan`),
+  oder auf dem Pi: `mosquitto_pub -u stefan -P <Passwort> -r -t haus/prioritaet -m auto`.
+  Beide Steuerungen lesen den Modus beim Verbinden (retained) und bei jeder Änderung; gerechnet wird beim
+  nächsten Zyklus (≤ 1 min). In der Übergangszeit kann kurz doppelt oder gar nicht abgezogen werden.
+- **Sicherer Standard:** Fehlt das Topic oder ist es etwas anderes als `auto`, gilt `boiler`. Die Wallbox
+  rechnet im Modus `auto` nur bei bestehender Broker-Verbindung ohne Boiler-Abzug; der Boiler zieht nichts ab,
+  wenn die Wallbox-Leistung nicht frisch ist oder die Wallbox `offline` meldet. Fällt der Broker aus, rechnen
+  beide wie im Modus `boiler`.
+- **Ohne Auto:** Ist kein Fahrzeug angesteckt (Status A) oder lädt es nicht, ist die Wallbox-Leistung 0, der Boiler
+  bekommt also auch im Modus `auto` die ganze PV-Leistung.
+- **Schalter «50 Grad laden»** am Boiler bleibt eine Netz-Zwangsladung mit 4 kW (bei PV unter 6 kW) und
+  wird im Modus `auto` von der Wallbox **nicht** berücksichtigt: das Auto bekommt dann PV − Reserve, der Boiler
+  zieht zusätzlich Netzstrom.
+- Der gewählte Modus steht in `haus/boiler/prioritaet` bzw. `haus/wallbox/prioritaet`, so wie dort gerechnet wurde.
+- Die Retained-Nachricht überlebt einen Neustart des Brokers; nach einem Absturz kann sie bis zu 30 min
+  alt sein (`autosave_interval`), dann gilt wieder der zuletzt gespeicherte Modus.
 
 ### Pumpwerk-Ereignisse nach Val Town
 
