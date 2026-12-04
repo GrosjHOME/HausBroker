@@ -15,9 +15,16 @@
   form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
   input, button { padding: 7px 9px; font: inherit; border: 1px solid var(--linie); border-radius: 6px; background: var(--karte); color: var(--text); }
   button { cursor: pointer; }
-  #vorrang { display: none; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-  #vorrang button.aktiv { background: var(--ok); color: #fff; border-color: var(--ok); font-weight: 600; }
-  #vorrang small { color: var(--leise); }
+  #vorrang { background: var(--karte); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  #vorrang strong { display: block; margin-bottom: 8px; }
+  #vorrang .schalter { display: flex; border: 1px solid var(--linie); border-radius: 10px; overflow: hidden; max-width: 460px; }
+  #vorrang .schalter button { flex: 1; padding: 14px 10px; font-size: 1.1em; border: 0; border-radius: 0; background: var(--karte); }
+  #vorrang .schalter button + button { border-left: 1px solid var(--linie); }
+  #vorrang .schalter button.aktiv { background: var(--ok); color: #fff; font-weight: 700; }
+  #vorrang .schalter button:disabled { cursor: not-allowed; }
+  #vorrang .schalter button:disabled:not(.aktiv) { color: var(--leise); }
+  #vorrang small { display: block; margin-top: 8px; color: var(--leise); }
+  label.merken { font-size: .85em; color: var(--leise); display: inline-flex; gap: 4px; align-items: center; }
   #status { color: var(--leise); margin-bottom: 14px; font-size: .9em; }
   #gruppen { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
   section { background: var(--karte); border-radius: 10px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
@@ -35,18 +42,21 @@
 </head>
 <body>
 <h1>HausBroker – MQTT live</h1>
+<div id="vorrang">
+  <strong>Vorrang PV-Strom</strong>
+  <div class="schalter">
+    <button id="vorrang-boiler" type="button" disabled>Boiler zuerst</button>
+    <button id="vorrang-auto" type="button" disabled>Auto zuerst</button>
+  </div>
+  <small id="vorrang-hinweis">Zum Umschalten unten anmelden (Passwort merken: dann geht es ab dem naechsten Mal sofort).</small>
+</div>
 <form id="login">
   <input id="user" placeholder="Benutzer" value="stefan" autocomplete="username" size="10">
   <input id="pass" type="password" placeholder="Passwort" autocomplete="current-password" size="12">
   <input id="filter" value="haus/#" size="10" title="Abonniertes Topic (Wildcard # erlaubt)">
   <button>Verbinden</button>
+  <label class="merken"><input type="checkbox" id="merken"> Passwort merken</label>
 </form>
-<div id="vorrang">
-  <strong>Vorrang PV-Strom:</strong>
-  <button id="vorrang-boiler" type="button">Boiler zuerst</button>
-  <button id="vorrang-auto" type="button">Auto zuerst</button>
-  <small id="vorrang-hinweis"></small>
-</div>
 <div id="status">Nicht verbunden</div>
 <div id="gruppen"></div>
 
@@ -64,6 +74,10 @@ const gruppen = {};   // name -> { karte, tbody, zeilen: { rest -> { tr, zeit } 
 
 // Vorrang Boiler/Auto: haus/prioritaet (retained). Gilt "boiler", wenn nichts gesetzt ist.
 const TOPIC_VORRANG = 'haus/prioritaet';
+function vorrangFreigeben(frei) {
+  el('vorrang-boiler').disabled = !frei;
+  el('vorrang-auto').disabled = !frei;
+}
 function vorrangAnzeigen(wert) {
   const w = wert === 'auto' ? 'auto' : 'boiler';
   el('vorrang-boiler').classList.toggle('aktiv', w === 'boiler');
@@ -159,8 +173,15 @@ setInterval(() => {
     }
 }, 1000);
 
+const SPEICHER = 'hausbroker_login';
+function merkenLesen() { try { return JSON.parse(localStorage.getItem(SPEICHER)); } catch (e) { return null; } }
+function merkenSchreiben(daten) {
+  try { daten ? localStorage.setItem(SPEICHER, JSON.stringify(daten)) : localStorage.removeItem(SPEICHER); } catch (e) { /* ohne Speicher geht es auch */ }
+}
+
 el('login').addEventListener('submit', e => {
   e.preventDefault();
+  merkenSchreiben(el('merken').checked ? { u: el('user').value, p: el('pass').value } : null);
   if (client) client.end(true);
   for (const k in gruppen) delete gruppen[k];
   el('gruppen').innerHTML = '';
@@ -177,18 +198,27 @@ el('login').addEventListener('submit', e => {
   });
   client.on('connect', () => {
     status('Verbunden mit ' + (location.hostname || 'hausbroker.local') + ':9001' + ', abonniert: ' + filter);
-    el('vorrang').style.display = 'flex';
+    vorrangFreigeben(true);
     client.subscribe(TOPIC_VORRANG);   // auch wenn der Filter es nicht enthaelt
     client.subscribe(filter, err => { if (err) status('Abonnieren fehlgeschlagen: ' + err.message); });
   });
   client.on('reconnect', () => status('Verbinde neu ...'));
   client.on('error', err => status('Fehler: ' + err.message));
-  client.on('close', () => status('Verbindung getrennt'));
+  client.on('close', () => { status('Verbindung getrennt'); vorrangFreigeben(false); });
   client.on('message', (t, msg, packet) => {
     if (t === TOPIC_VORRANG) vorrangAnzeigen(msg.toString());
     nachricht(t, msg.toString(), packet.retain);
   });
 });
+
+// Gemerkte Zugangsdaten: ausfuellen und gleich verbinden
+const gemerkt = merkenLesen();
+if (gemerkt && gemerkt.u) {
+  el('user').value = gemerkt.u;
+  el('pass').value = gemerkt.p || '';
+  el('merken').checked = true;
+  el('login').requestSubmit();
+}
 </script>
 </body>
 </html>
