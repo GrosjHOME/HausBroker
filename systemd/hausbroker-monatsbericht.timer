@@ -1,0 +1,11 @@
+[Unit]
+Description=Monatsbericht taeglich pruefen (gesendet wird nur am 1.-5. des Monats)
+
+[Timer]
+OnCalendar=*-*-* 07:10:00
+# War der Pi um diese Zeit aus, wird der Lauf nach dem Start nachgeholt (das Skript sendet trotzdem nur einmal je Monat)
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

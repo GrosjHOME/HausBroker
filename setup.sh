@@ -112,6 +112,19 @@ if [ -n "$LOG_MOUNT" ] && ! mountpoint -q "$LOG_MOUNT"; then
   echo "Hinweis: $LOG_MOUNT ist nicht eingehaengt - der Logger puffert nur im Speicher. USB-Stick einrichten: README, Abschnitt Logger."
 fi
 
+echo "== Monatsbericht (Mail am 1. des Monats)"
+MENV=/etc/hausbroker/monatsbericht.env
+install -d /opt/hausbroker/monatsbericht
+install -m 755 "$REPO/monatsbericht/monatsbericht.py" /opt/hausbroker/monatsbericht/
+install -m 644 "$REPO/systemd/hausbroker-monatsbericht.service" "$REPO/systemd/hausbroker-monatsbericht.timer" /etc/systemd/system/
+systemctl daemon-reload
+if [ -f "$MENV" ]; then
+  chown root:hausbroker "$MENV"; chmod 640 "$MENV"
+  systemctl enable --now hausbroker-monatsbericht.timer
+else
+  echo "Hinweis: $MENV fehlt noch (Vorlage: monatsbericht/monatsbericht.env.example, siehe README, Monatsbericht); danach setup.sh nochmals ausfuehren."
+fi
+
 echo "== Weboberflaeche (Port 8080)"
 install -d -m 755 /opt/hausbroker/web
 install -m 644 "$REPO/web/index.html" /opt/hausbroker/web/index.html

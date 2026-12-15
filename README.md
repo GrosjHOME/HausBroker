@@ -381,6 +381,36 @@ Schlägt der Token fehl: neuen mit `StefansHomeDashboard/scripts/tibber_token_ne
 `tibber.env` eintragen und die Statusdatei löschen (`sudo rm /var/lib/hausbroker-tibber/tibber_token.json`).
 Tests: `python tests/tibber_test.py`.
 
+## Monatsbericht per E-Mail (Pi-Skript)
+
+`monatsbericht/monatsbericht.py` schickt am **1. jedes Monats** (fällt der Lauf aus, bis zum 5. nachgeholt) eine Mail mit dem
+Vormonat: PV-Ertrag gegen den Vorjahresmonat, Laden und Boiler mit PV-Anteil, Heizung (Heizzyklen, Brennzeit, Heizgradtage,
+Asche-Leerungen, Bunker-Auffüllungen) und Pumpwerk (Einschaltungen, Laufzeit, Nachtstarts, Störung). Es ersetzt
+`monatsbericht.ts` von Val Town (Val Town schaltet am 10.1.2027 ab). Auf dem Cloudflare Worker geht der Bericht nicht: Die kostenlose
+Stufe erlaubt dort 10 ms Rechenzeit pro Aufruf, der Bericht wertet aber einen Monat Minutendaten von fünf Kanälen aus.
+
+Die Rechnungen sind eine 1:1-Übertragung der TypeScript-Fassung; für Oktober und November 2026 liefern beide denselben Text.
+Der Versand läuft über Resend (kostenlos, Absender `onboarding@resend.dev`, nur an die Adresse des Resend-Kontos). Ein Timer
+(`systemd/hausbroker-monatsbericht.timer`) startet das Skript täglich um 07:10, gesendet wird nur am 1.–5. und einmal je Monat
+(gemerkt in `/var/lib/hausbroker-monatsbericht/`).
+
+**Einrichten** (einmalig, auf dem Pi):
+```bash
+git pull
+sudo cp monatsbericht/monatsbericht.env.example /etc/hausbroker/monatsbericht.env
+sudo nano /etc/hausbroker/monatsbericht.env       # RESEND_API_KEY, MAIL_AN, PUMPWERK_READ_KEY eintragen
+sudo ./setup.sh                                   # installiert Skript, Service und Timer, schaltet den Timer ein
+```
+
+**Probelauf** (nichts wird gesendet oder gemerkt; `--monat 2026-11` für einen anderen Monat als den Vormonat):
+```bash
+set -a; . /etc/hausbroker/monatsbericht.env; set +a
+python3 /opt/hausbroker/monatsbericht/monatsbericht.py --dry-run
+```
+Mit `--test-mail` statt `--dry-run` kommt der Bericht als Mail (auch das merkt sich nichts; der Timer sendet ihn danach
+trotzdem noch am 1.). Ein echter Lauf zum Ausprobieren: `sudo systemctl start hausbroker-monatsbericht.service`
+(sendet nur am 1.–5. des Monats). Log: `journalctl -u hausbroker-monatsbericht`. Tests: `python tests/monatsbericht_test.py`.
+
 ## Nächste Schritte
 
 1. Weitere Steuerungen publizieren ihre Messwerte zusätzlich per MQTT

@@ -1,0 +1,15 @@
+[Unit]
+Description=Monatsbericht per E-Mail (ein Lauf; sendet nur am 1.-5. des Monats, einmal je Monat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=hausbroker
+EnvironmentFile=/etc/hausbroker/monatsbericht.env
+# Merkt sich, welcher Monat schon gesendet wurde (Rechte 700, nur der Dienst-Benutzer)
+StateDirectory=hausbroker-monatsbericht
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /opt/hausbroker/monatsbericht/monatsbericht.py
+# Der Bericht holt einen Monat Minutendaten von fuenf ThingSpeak-Kanaelen und braucht gut eine Minute
+TimeoutStartSec=600
