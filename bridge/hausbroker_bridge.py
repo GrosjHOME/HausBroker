@@ -5,7 +5,7 @@ Die Arduinos mit Ethernet-Shield koennen kein TLS. Die Bridge auf dem Raspberry 
 deshalb alles, was HTTPS braucht, und die Arduinos sprechen nur noch mit dem lokalen Broker.
 
 PoC: Asche-Prognose der Holzschnitzelheizung
-  Quelle:  GET <HEIZUNG_URL> (Val Town, heizung.ts) -> JSON-Feld "prognose"
+  Quelle:  GET <HEIZUNG_URL> (Cloudflare Worker, Pfad /heizung) -> JSON-Feld "prognose"
   Topic:   haus/heizung/asche  (retained)  Nutzlast "<prozent>;<tage_bis_voll>"
              prozent        0..999, -1 = unbekannt
              tage_bis_voll  0 = jetzt/heute voll, 999 = ueber 120 Tage, -1 = unbekannt
@@ -16,23 +16,23 @@ PoC: Asche-Prognose der Holzschnitzelheizung
 Pumpwerk-Ereignisse: Der Pumpwerk-Logger meldet jedes Ein-/Ausschalten als JSON an
   haus/pumpwerk/ereignis (nicht retained), z. B. {"typ":"start","t":1731000000,"pause_s":123.456}.
   Die Bridge sammelt sie in einer Warteschlange (auf Platte, ueberlebt Neustart und Internetausfall) und
-  schickt sie gebuendelt per POST an pumpwerk.ts (Val Town); dort landet jedes Ereignis in SQLite, das
-  Dashboard liest sie. Doppelte Ereignisse (Wiederholung nach einem Fehler) speichert Val Town nur einmal.
+  schickt sie gebuendelt per POST an den Cloudflare Worker (Pfad /pumpwerk); dort landet jedes Ereignis in D1 (SQLite), das
+  Dashboard liest sie. Doppelte Ereignisse (Wiederholung nach einem Fehler) speichert der Worker nur einmal.
   Ohne PUMPWERK_URL/PUMPWERK_TOKEN ist das abgeschaltet. Ereignisse, die kommen, waehrend die Bridge nicht
   laeuft, gehen verloren (der Logger sendet sie ohne Zustellgarantie).
-  Topic:   haus/bridge/ereignisse_offen  (retained)  Anzahl noch nicht an Val Town gesendeter Ereignisse
+  Topic:   haus/bridge/ereignisse_offen  (retained)  Anzahl noch nicht an den Worker gesendeter Ereignisse
 
 Die Nutzlast wird bei jedem Abruf neu publiziert (auch unveraendert), damit die Steuerung am
-Eintreffen sieht, dass die Kette Val Town -> Bridge -> Broker lebt.
+Eintreffen sieht, dass die Kette Worker -> Bridge -> Broker lebt.
 
 Konfiguration ueber Umgebungsvariablen (systemd: /etc/hausbroker/bridge.env):
   MQTT_HOST (localhost), MQTT_PORT (1883), MQTT_USER, MQTT_PASS
   HEIZUNG_URL           Web-Adresse von heizung.ts (Pflicht)
   INTERVALL_S (300)     Abrufintervall
   MAX_ALTER_MIN (120)   aeltere Prognosen gelten als unbekannt (der Waechter laeuft alle 30 min)
-  PUMPWERK_URL          Web-Adresse von pumpwerk.ts (Val Town); zusammen mit PUMPWERK_TOKEN schaltet sie die
+  PUMPWERK_URL          Web-Adresse des Workers /pumpwerk; zusammen mit PUMPWERK_TOKEN schaltet sie die
                         Weitergabe der Pumpwerk-Ereignisse ein
-  PUMPWERK_TOKEN        Passwort, dasselbe wie die Umgebungsvariable PUMPWERK_TOKEN im Val
+  PUMPWERK_TOKEN        Passwort, dasselbe wie das Secret PUMPWERK_TOKEN im Worker
   EREIGNIS_DATEI        Warteschlange auf Platte (/var/lib/hausbroker/pumpwerk_ereignisse.jsonl)
 """
 
@@ -58,7 +58,7 @@ UNBEKANNT = "-1;-1"
 
 MIN_EPOCHE = 1_700_000_000      # kleinere Zeitstempel sind Unsinn (Logger ohne Uhr) -> Empfangszeit einsetzen
 MAX_PRO_POST = 200              # wie MAX_PRO_POST in pumpwerk.ts
-MAX_WARTESCHLANGE = 5000        # aelteste Ereignisse fallen weg, wenn Val Town sehr lange nicht erreichbar ist
+MAX_WARTESCHLANGE = 5000        # aelteste Ereignisse fallen weg, wenn der Worker sehr lange nicht erreichbar ist
 SENDE_TAKT_S = 5                # so oft wird nachgesehen, ob Ereignisse zu senden sind
 MAX_WARTEZEIT_S = 300           # laengste Pause zwischen Wiederholungen nach einem Fehler
 
@@ -123,7 +123,7 @@ def ereignis_aus_nachricht(nutzlast, jetzt_s):
 
 
 class Warteschlange:
-    """Noch nicht an Val Town gesendete Ereignisse, thread-sicher und auf Platte (eine JSON-Zeile je Ereignis).
+    """Noch nicht an den Worker gesendete Ereignisse, thread-sicher und auf Platte (eine JSON-Zeile je Ereignis).
 
     Die Datei wird bei jeder Aenderung komplett neu geschrieben (atomar); es sind nur wenige Ereignisse
     pro Tag. Ist die Datei nicht schreibbar, laeuft die Warteschlange nur im Speicher weiter."""
@@ -198,8 +198,8 @@ def sende_ereignisse(url, token, ereignisse, timeout=20):
 
 
 def sender_schleife(warteschlange, url, token, stopp, melde_offen=None, takt_s=SENDE_TAKT_S):
-    """Schickt die Warteschlange in Paketen an Val Town. Bei Fehlern (Internet weg, Token falsch,
-    Val Town gestoert) bleiben die Ereignisse liegen und es wird mit wachsender Pause wiederholt."""
+    """Schickt die Warteschlange in Paketen an den Worker. Bei Fehlern (Internet weg, Token falsch,
+    Worker gestoert) bleiben die Ereignisse liegen und es wird mit wachsender Pause wiederholt."""
     pause = takt_s
     zuletzt_offen = None
     while not stopp.is_set():
@@ -208,20 +208,20 @@ def sender_schleife(warteschlange, url, token, stopp, melde_offen=None, takt_s=S
             try:
                 antwort = sende_ereignisse(url, token, paket)
                 warteschlange.entferne(len(paket))
-                log.info("Pumpwerk: %d Ereignisse an Val Town gesendet (%s)", len(paket), antwort)
+                log.info("Pumpwerk: %d Ereignisse an den Worker gesendet (%s)", len(paket), antwort)
                 pause = takt_s
                 if len(warteschlange) > 0:
                     continue          # weitere Pakete sofort
             except urllib.error.HTTPError as e:
                 if e.code == 400:
-                    # Val Town versteht das Paket nicht: nicht ewig wiederholen, sonst blockiert es alle folgenden
-                    log.error("Pumpwerk: Val Town lehnt das Paket ab (HTTP 400) - %d Ereignisse verworfen", len(paket))
+                    # Der Worker versteht das Paket nicht: nicht ewig wiederholen, sonst blockiert es alle folgenden
+                    log.error("Pumpwerk: Worker lehnt das Paket ab (HTTP 400) - %d Ereignisse verworfen", len(paket))
                     warteschlange.entferne(len(paket))
                 else:
-                    log.warning("Pumpwerk: Val Town antwortet HTTP %s (Token? PUMPWERK_TOKEN im Val gesetzt?)", e.code)
+                    log.warning("Pumpwerk: Worker antwortet HTTP %s (Token? Secret PUMPWERK_TOKEN im Worker gesetzt?)", e.code)
                     pause = min(max(pause * 2, takt_s), MAX_WARTEZEIT_S)
             except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
-                log.warning("Pumpwerk: Val Town nicht erreichbar: %s (%d Ereignisse warten)", e, len(warteschlange))
+                log.warning("Pumpwerk: Worker nicht erreichbar: %s (%d Ereignisse warten)", e, len(warteschlange))
                 pause = min(max(pause * 2, takt_s), MAX_WARTEZEIT_S)
         offen = len(warteschlange)
         if melde_offen and offen != zuletzt_offen:
@@ -251,7 +251,7 @@ def main():
         client.username_pw_set(env("MQTT_USER"), env("MQTT_PASS", ""))
     client.will_set(TOPIC_ONLINE, "0", qos=1, retain=True)
 
-    # Pumpwerk-Ereignisse an Val Town weitergeben (nur mit PUMPWERK_URL und PUMPWERK_TOKEN)
+    # Pumpwerk-Ereignisse an den Worker weitergeben (nur mit PUMPWERK_URL und PUMPWERK_TOKEN)
     pumpwerk_url, pumpwerk_token = env("PUMPWERK_URL"), env("PUMPWERK_TOKEN")
     warteschlange = None
     if pumpwerk_url and pumpwerk_token:
@@ -291,7 +291,7 @@ def main():
             client.publish(TOPIC_EREIGNISSE_OFFEN, str(n), qos=1, retain=True)
         threading.Thread(target=sender_schleife, name="pumpwerk-sender", daemon=True,
                          args=(warteschlange, pumpwerk_url, pumpwerk_token, stopp, melde_offen)).start()
-        log.info("Pumpwerk-Ereignisse werden an Val Town weitergegeben")
+        log.info("Pumpwerk-Ereignisse werden an den Worker weitergegeben")
 
     while not stopp.is_set():
         try:
@@ -299,8 +299,8 @@ def main():
             nutzlast, text = asche_nutzlast(daten, datetime.now(timezone.utc), max_alter)
             client.publish(TOPIC_ASCHE_JSON, json.dumps(daten.get("prognose")), qos=1, retain=True)
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
-            # Internet weg oder Val Town gestoert: Steuerung merkt das am Alter (kein neuer Wert)
-            log.warning("Val Town nicht erreichbar: %s", e)
+            # Internet weg oder Worker gestoert: Steuerung merkt das am Alter (kein neuer Wert)
+            log.warning("Worker nicht erreichbar: %s", e)
             nutzlast, text = None, None
         if nutzlast is not None:
             client.publish(TOPIC_ASCHE, nutzlast, qos=1, retain=True)

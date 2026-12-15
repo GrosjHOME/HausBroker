@@ -73,7 +73,7 @@ fi
 # Neue Einstellungen in eine bestehende bridge.env nachtragen (die Datei wird sonst nie ueberschrieben)
 if ! grep -q '^PUMPWERK_URL=' "$ENVF"; then
   {
-    echo "# Pumpwerk-Ereignisse an Val Town (pumpwerk.ts): PUMPWERK_TOKEN = Passwort wie im Val eintragen"
+    echo "# Pumpwerk-Ereignisse an den Cloudflare Worker (/pumpwerk): PUMPWERK_TOKEN = Passwort wie das Worker-Secret eintragen"
     sed -n 's/^\(PUMPWERK_URL=.*\)$/\1/p;s/^\(PUMPWERK_TOKEN=.*\)$/\1/p' "$REPO/bridge/bridge.env.example"
   } >> "$ENVF"
   echo "Hinweis: PUMPWERK_TOKEN in $ENVF eintragen, sonst bleibt die Weitergabe der Pumpwerk-Ereignisse aus."
@@ -136,6 +136,7 @@ systemctl restart hausbroker-web
 echo
 echo "Fertig. Pruefen:"
 echo "  systemctl status mosquitto hausbroker-bridge hausbroker-logger hausbroker-web"
+echo "  systemctl list-timers hausbroker-tibber.timer hausbroker-monatsbericht.timer"
 echo "  Browser: http://hausbroker.local:8080/"
 echo "  journalctl -u hausbroker-bridge -f"
 echo "  mosquitto_sub -h localhost -u stefan -P <passwort> -t 'haus/#' -v"

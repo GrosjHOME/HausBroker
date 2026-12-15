@@ -5,22 +5,37 @@ ein MQTT-Broker (Mosquitto) im Heimnetz und eine Bridge, die alles übernimmt,
 was HTTPS braucht. Die Arduino-Steuerungen mit Ethernet-Shield können kein TLS
 und sprechen deshalb nur noch mit dem lokalen Broker.
 
-```text
-                 Internet (HTTPS)
-   Val Town ◄───────────►┐        ThingSpeak  (später: Bridge schreibt dorthin)
-                         │
-                ┌────────▼─────────┐
-                │ Raspberry Pi     │
-                │  Bridge (Python) │
-                │  Mosquitto :1883 │
-                └────────┬─────────┘
-                         │ MQTT (Heimnetz, ohne TLS)
-        ┌────────────────┼────────────────┐
-  Austragungssteuerung, Boiler, PV, Pumpwerk, Wallbox
+```mermaid
+flowchart LR
+  TI["Tibber<br/>(VW ID.3)"]
+  TS1[("ThingSpeak<br/>ID.3-Kanal")]
+  ARD["Arduino-Steuerungen<br/>PV · Wallbox · Heizung<br/>Boiler · Pumpwerk"]
+  TS2[("ThingSpeak<br/>Kanäle der Steuerungen")]
+  CFW["Cloudflare Worker<br/>zuhause"]
+
+  subgraph PI["HausBroker (Raspberry Pi, Heimnetz)"]
+    direction TB
+    TP["Tibber-Poller<br/>alle 5 min"]
+    MQ["Mosquitto<br/>MQTT-Broker"]
+    BR["Bridge"]
+    LG["Logger<br/>SQLite auf USB-Stick"]
+  end
+
+  TI --> TP
+  TP --> TS1
+  TP -->|"haus/auto/…"| MQ
+  ARD <-->|"MQTT"| MQ
+  ARD -->|"Messwerte"| TS2
+  MQ --> LG
+  MQ <--> BR
+  BR -->|"Pumpwerk-Ereignisse"| CFW
+  CFW -->|"Asche-Prognose"| BR
 ```
 
-Die Bridge arbeitet in beide Richtungen: Sie holt Werte aus Val Town und stellt sie lokal bereit
-(Asche-Prognose), und sie schickt Ereignisse der Steuerungen nach Val Town (Pumpwerk).
+Die Bridge arbeitet in beide Richtungen: Sie holt Werte vom Cloudflare Worker und stellt sie lokal bereit
+(Asche-Prognose), und sie schickt Ereignisse der Steuerungen an den Worker (Pumpwerk). Der Worker ersetzt seit 12/2026 Val Town
+(Repo `StefansHomeDashboard`, Ordner `cloudflare/`). Auf dem Pi laufen ausserdem der Tibber-Poller und der Monatsbericht
+(Abschnitte weiter unten). Das Gesamtbild mit Dashboard, Wächter und E-Mail steht im README von `StefansHomeDashboard`, Abschnitt «Datenfluss».
 
 Fällt das Internet aus, läuft alles Lokale weiter; nur Werte aus der Cloud
 werden alt. Jede Steuerung muss auch **ohne den Pi** sinnvoll weiterlaufen
@@ -28,20 +43,20 @@ werden alt. Jede Steuerung muss auch **ohne den Pi** sinnvoll weiterlaufen
 
 ## Stand
 
-**Asche-Prognose (PoC):** Die Prognose der Aschebox (Wächter in Val Town, siehe Repo
+**Asche-Prognose (PoC):** Die Prognose der Aschebox (Wächter im Cloudflare Worker, siehe Repo
 `StefansHomeDashboard`) kommt per MQTT an die Austragungssteuerung, die sie
 auf dem LCD und an der Störlampe anzeigt.
 
 **Messwerte:** PV-Anlage, Boiler und Pumpwerk veröffentlichen ihre Werte zusätzlich zu ThingSpeak per MQTT (Tabelle unten);
-der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks (exakte Pausen) gibt die Bridge an Val Town weiter
-(Abschnitt «Pumpwerk-Ereignisse nach Val Town»).
+der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks (exakte Pausen) gibt die Bridge an den Cloudflare Worker weiter
+(Abschnitt «Pumpwerk-Ereignisse an den Cloudflare Worker»).
 
 | Topic | Retained | Nutzlast | Wer |
 |---|---|---|---|
 | `haus/heizung/asche` | ja | `<prozent>;<tage_bis_voll>` z. B. `87;2` | Bridge → Austragungssteuerung |
-| `haus/heizung/asche/json` | ja | ganze Prognose aus Val Town (JSON) | Bridge |
+| `haus/heizung/asche/json` | ja | ganze Prognose vom Cloudflare Worker (JSON) | Bridge |
 | `haus/bridge/online` | ja | `1` / `0` (Last Will) | Bridge |
-| `haus/bridge/ereignisse_offen` | ja | Anzahl Pumpwerk-Ereignisse, die noch nicht an Val Town gesendet sind (`0` = alles gesendet) | Bridge |
+| `haus/bridge/ereignisse_offen` | ja | Anzahl Pumpwerk-Ereignisse, die noch nicht an den Worker gesendet sind (`0` = alles gesendet) | Bridge |
 | `haus/heizung/online` | ja | `1` / `0` (Last Will) | Austragungssteuerung |
 | `haus/heizung/kessel_oben_c` `…/kessel_mitte_c` `…/temp_vor_bunker_c` `…/kessel_min_c` `…/kessel_max_c` `…/abgas_c` | ja | Temperatur in °C, eine Nachkommastelle, alle 5 s (Lesezyklus der Sensoren); Min/Max seit letztem Reset | Austragungssteuerung |
 | `haus/heizung/fuellstand_prozent` | ja | Schnitzel-Füllstand Tagesbunker in %, eine Nachkommastelle, alle 5 s | Austragungssteuerung |
@@ -141,31 +156,32 @@ Regler nicht gegenseitig aufschaukeln:
 - Die Retained-Nachricht überlebt einen Neustart des Brokers; nach einem Absturz kann sie bis zu 30 min
   alt sein (`autosave_interval`), dann gilt wieder der zuletzt gespeicherte Modus.
 
-### Pumpwerk-Ereignisse nach Val Town
+### Pumpwerk-Ereignisse an den Cloudflare Worker
 
 Der Pumpwerk-Logger misst jede Pause zwischen zwei Einschaltungen auf die Millisekunde und
 meldet jedes Ein-/Ausschalten als JSON an `haus/pumpwerk/ereignis` (nicht retained). Die Bridge
 abonniert das Topic, legt jedes Ereignis in eine Warteschlange und schickt sie gebündelt
-(höchstens 200 je Aufruf, alle paar Sekunden) per HTTPS-POST an `pumpwerk.ts` im Val
-**GrosjeansHomeDashboard** (Val Town). Dort steht jedes Ereignis als Zeile in SQLite, das
+(höchstens 200 je Aufruf, alle paar Sekunden) per HTTPS-POST an den Cloudflare Worker `zuhause`
+(Pfad `/pumpwerk`, `PUMPWERK_URL`). Dort steht jedes Ereignis als Zeile in D1 (SQLite), das
 Dashboard liest sie von da. ThingSpeak läuft unabhängig davon unverändert weiter.
 
 - **Ausfallsicher:** Die Warteschlange liegt auf der SD-Karte (`/var/lib/hausbroker/pumpwerk_ereignisse.jsonl`)
   und übersteht Neustart und Internetausfall. Bei Fehlern wird mit wachsender Pause (bis 5 min)
-  wiederholt. Dasselbe Ereignis speichert Val Town nur einmal. Wie viele Ereignisse noch
+  wiederholt. Dasselbe Ereignis speichert der Worker nur einmal. Wie viele Ereignisse noch
   warten, steht in `haus/bridge/ereignisse_offen` (0 = alles gesendet).
 - **Grenze:** Ereignisse, die kommen, während die Bridge nicht läuft (z. B. beim Neustart des Pi),
   gehen verloren. Der Logger sendet sie ohne Zustellgarantie. Die Pausen-Topics
   `haus/pumpwerk/pause_*` bleiben davon unberührt.
 - **Einrichten (einmalig, die Passwörter trägst du selbst ein):**
   1. Ein langes Zufallspasswort erzeugen, z. B. `openssl rand -hex 24`.
-  2. Im Val **GrosjeansHomeDashboard** die Umgebungsvariable `PUMPWERK_TOKEN` mit diesem Wert setzen.
+  2. Im Worker das Secret `PUMPWERK_TOKEN` mit diesem Wert setzen: `npx wrangler secret put PUMPWERK_TOKEN` im Ordner
+     `cloudflare/` des Repos `StefansHomeDashboard` (der Wert wird abgefragt).
   3. Auf dem Pi in `/etc/hausbroker/bridge.env` bei `PUMPWERK_TOKEN=` denselben Wert eintragen
      (`PUMPWERK_URL` steht schon da; `sudo ./setup.sh` trägt beide Zeilen in eine bestehende
      Datei nach). Danach `sudo systemctl restart hausbroker-bridge`.
   4. Prüfen: `journalctl -u hausbroker-bridge -f` zeigt bei jedem Ein-/Ausschalten
-     «Pumpwerk: Ereignis …» und kurz danach «… an Val Town gesendet». Meldet das Log HTTP 503,
-     fehlt `PUMPWERK_TOKEN` im Val, bei HTTP 401 stimmen die Passwörter nicht überein.
+     «Pumpwerk: Ereignis …» und kurz danach «… an den Worker gesendet». Meldet das Log HTTP 503,
+     fehlt das Secret `PUMPWERK_TOKEN` im Worker, bei HTTP 401 stimmen die Passwörter nicht überein.
 - **Ohne Token ist die Weitergabe aus** (die Bridge macht dann nur, was sie vorher auch tat).
 
 ## Einrichtung
@@ -194,14 +210,15 @@ cd HausBroker
 sudo ./setup.sh
 ```
 
-`setup.sh` installiert Mosquitto, die Bridge und den Logger, legt die MQTT-Benutzer an
-(`bridge` und `logger` mit Zufallspasswort, `heizung`, `pv`, `boiler`, `pumpwerk`, `wallbox` und `stefan` fragt es
-nach; bereits vorhandene Benutzer bleiben unverändert) und startet beide
-Dienste. Es darf mehrfach laufen. Jedes Passwort kommt in die `Secrets.h` der
-jeweiligen Steuerung.
+`setup.sh` installiert Mosquitto, die Bridge, den Logger und die Weboberfläche, legt die MQTT-Benutzer an
+(`bridge` und `logger` mit Zufallspasswort, `tibber` ebenso, sobald `/etc/hausbroker/tibber.env` existiert; `heizung`, `pv`, `boiler`, `pumpwerk`, `wallbox` und `stefan` fragt es
+nach; bereits vorhandene Benutzer bleiben unverändert) und startet die Dienste. Den Tibber-Poller und den
+Monatsbericht richtet man danach mit ihren eigenen Konfig-Dateien ein (Abschnitte weiter unten); `setup.sh` schaltet den
+Monatsbericht-Timer ein, sobald `/etc/hausbroker/monatsbericht.env` existiert. Es darf mehrfach laufen. Jedes Passwort kommt in die
+`Secrets.h` der jeweiligen Steuerung.
 
-Die Web-Adresse von `heizung.ts` steht schon in `/etc/hausbroker/bridge.env`
-(`HEIZUNG_URL`, gleich wie `ASCHE.URL` im Dashboard).
+Die Adressen des Cloudflare Workers stehen schon in `/etc/hausbroker/bridge.env` (`HEIZUNG_URL` = Pfad `/heizung`, gleich wie `ASCHE.URL`
+im Dashboard, und `PUMPWERK_URL` = Pfad `/pumpwerk`).
 
 ### 3. Prüfen
 
@@ -376,7 +393,8 @@ sudo systemctl start hausbroker-tibber.service
 mosquitto_sub -h localhost -u stefan -P '<Passwort>' -t 'haus/auto/#' -v -W 5
 ```
 
-Den Val-Town-Poller `id3.ts` danach ausschalten, damit es nur noch einen Schreiber auf den Kanal gibt.
+Der Val-Town-Poller `id3.ts` kann dort nicht mehr abgeschaltet werden (Val Town ist schreibgeschützt), bekommt von Tibber aber nur noch
+`403` und schreibt deshalb nichts mehr; so gibt es nur noch den Pi als Schreiber auf den Kanal.
 Schlägt der Token fehl: neuen mit `StefansHomeDashboard/scripts/tibber_token_neu.ps1` erzeugen, in
 `tibber.env` eintragen und die Statusdatei löschen (`sudo rm /var/lib/hausbroker-tibber/tibber_token.json`).
 Tests: `python tests/tibber_test.py`.
@@ -402,13 +420,13 @@ sudo nano /etc/hausbroker/monatsbericht.env       # RESEND_API_KEY, MAIL_AN, PUM
 sudo ./setup.sh                                   # installiert Skript, Service und Timer, schaltet den Timer ein
 ```
 
-**Probelauf** (nichts wird gesendet oder gemerkt; `--monat 2026-11` für einen anderen Monat als den Vormonat):
+**Probelauf** (nichts wird gesendet oder gemerkt; `--monat 2026-11` für einen anderen Monat als den Vormonat). Die Konfig-Datei darf nur
+`root` und die Gruppe `hausbroker` lesen, deshalb als Dienst-Benutzer starten:
 ```bash
-set -a; . /etc/hausbroker/monatsbericht.env; set +a
-python3 /opt/hausbroker/monatsbericht/monatsbericht.py --dry-run
+sudo -u hausbroker bash -c 'set -a; . /etc/hausbroker/monatsbericht.env; set +a; python3 /opt/hausbroker/monatsbericht/monatsbericht.py --dry-run'
 ```
 Mit `--test-mail` statt `--dry-run` kommt der Bericht als Mail (auch das merkt sich nichts; der Timer sendet ihn danach
-trotzdem noch am 1.). Ein echter Lauf zum Ausprobieren: `sudo systemctl start hausbroker-monatsbericht.service`
+trotzdem noch am 1.). Ein Lauf dauert gut eine Minute. Ein echter Lauf zum Ausprobieren: `sudo systemctl start hausbroker-monatsbericht.service`
 (sendet nur am 1.–5. des Monats). Log: `journalctl -u hausbroker-monatsbericht`. Tests: `python tests/monatsbericht_test.py`.
 
 ## Nächste Schritte

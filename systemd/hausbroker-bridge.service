@@ -1,5 +1,5 @@
 [Unit]
-Description=HausBroker-Bridge (Val Town -> MQTT)
+Description=HausBroker-Bridge (Cloudflare Worker <-> MQTT)
 After=network-online.target mosquitto.service
 Wants=network-online.target
 
