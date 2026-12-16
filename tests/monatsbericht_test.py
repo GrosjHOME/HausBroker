@@ -89,6 +89,21 @@ class Rechnungen(unittest.TestCase):
         self.assertTrue(ph[0]["voll"])
         self.assertGreater(ph[0]["be"], ph[0]["s"])
 
+    def test_flackern_im_feuer_bleibt_ein_zyklus(self):
+        # wie 14.12.2026 08:04: Abgas 239 -> 201 -> 234 (sauberer Fuehler), Kessel steigt dabei ohne Unterbruch
+        abgas = [70, 239, 230, 225, 222, 218, 210, 201, 199, 214, 230, 234, 228, 220, 150, 100, 80]
+        f = [feed(f"2026-12-14T08:{i:02d}:00Z", field1=str(62 + 1.5 * i), field8=str(a)) for i, a in enumerate(abgas)]
+        ph = [p for p in mb.heiz_phasen(f) if p["voll"]]
+        self.assertEqual(len(ph), 1)
+
+    def test_neustart_bei_kaelte_ohne_abkuehlen(self):
+        # Kessel steht bei 66 (Feuer aus), Abgas faellt nur auf 110 und steigt mit dem neuen Feuer wieder: zwei Zyklen
+        abgas = [70, 200, 210, 210, 205, 160, 130, 115, 110, 110, 110, 110, 160, 205, 210, 210, 150, 100, 80]
+        kessel = [66, 66, 67, 68, 69, 69, 68, 67, 66, 66, 66, 66, 66, 67, 68, 69, 69, 69, 69]
+        f = [feed(f"2026-11-28T08:{i:02d}:00Z", field1=str(k), field8=str(a)) for i, (a, k) in enumerate(zip(abgas, kessel))]
+        ph = [p for p in mb.heiz_phasen(f) if p["voll"]]
+        self.assertEqual(len(ph), 2)
+
     def test_lesefehler_werden_ignoriert(self):
         f = [feed(f"2026-11-10T10:{i:02d}:00Z", field1="60", field8="-127") for i in range(10)]
         self.assertEqual(mb.heiz_phasen(f), [])

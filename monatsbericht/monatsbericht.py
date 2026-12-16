@@ -49,6 +49,10 @@ FENSTER_TAGE = 5   # je Abfrage hoechstens 5 Tage (ThingSpeak liefert hoechstens
 MONAT = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
 DASHBOARD = "https://grosjhome.github.io/StefansHomeDashboard/"
 HEIZ_FEUER_AUS_K, HEIZ_NEU_FALL_K, HEIZ_NEU_STEIG_K = 15, 40, 30
+# Neustart ab dem Tal nur, wenn Kessel oben im Tal hoechstens HEIZ_NEU_KESSEL_K ueber dem Wert HEIZ_NEU_KESSEL_MIN min vorher liegt
+# (flackert die Flamme mitten im Feuer, steigt der Kessel weiter); Spitze und "Feuer aus" aus dem Median der letzten 3 Abgaswerte.
+# Wie im Dashboard seit der Reinigung des Abgasfuehlers am 13.12.2026 (sauberer Fuehler folgt dem Flackern).
+HEIZ_NEU_KESSEL_K, HEIZ_NEU_KESSEL_MIN = 0.5, 5
 GLUT_SPRUNG_K, GLUT_ABKLING_K, GLUT_MAX_MIN = 30, 15, 5
 STATE_NAME = "monatsbericht_gesendet.json"
 
@@ -239,9 +243,17 @@ def round_js(v):
 
 def heiz_phasen(ff):
     """Brennphasen v2 wie heizPhasen() im Dashboard; je Phase s/e/be in ms und voll (Heizzyklus) oder Glutstoss."""
-    out, v = [], []
+    out, v, hist, aw = [], [], [], []
     cur = None
     last_t = None
+
+    def kessel_vor(t):   # Kessel oben HEIZ_NEU_KESSEL_MIN min vor t (None, wenn die Werte nicht so weit zurueckreichen)
+        r = None
+        for ht, hk in hist:
+            if ht <= t - HEIZ_NEU_KESSEL_MIN * 60000:
+                r = hk
+        return r
+
     for x in ff:
         t = parse_ms(x["created_at"])
         try:
@@ -251,25 +263,33 @@ def heiz_phasen(ff):
         if not (math.isfinite(a) and math.isfinite(k)) or a > 400 or a < -100 or k <= 0 or k >= 150:
             continue   # Lesefehler (0.0, -127) und Spitzen
         v.append((t, a))
+        hist.append((t, k))
+        if len(hist) > 30:
+            hist.pop(0)
+        aw.append(a)
+        if len(aw) > 3:
+            aw.pop(0)
+        ag = sorted(aw)[len(aw) // 2]   # geglaettet fuer Spitze und "Feuer aus"
         d = a - k
         if cur is None:
             if d > 30:
-                cur = {"s": t, "max": d, "pk": a, "aus": t, "tal": None}
+                cur = {"s": t, "max": d, "pk": ag, "aus": t, "tal": None}
         else:
             if d > cur["max"]:
                 cur["max"] = d
             if cur["tal"] is None:
-                if a > cur["pk"]:
-                    cur["pk"] = a
-                if a >= cur["pk"] - HEIZ_FEUER_AUS_K:
+                if ag > cur["pk"]:
+                    cur["pk"] = ag
+                if ag >= cur["pk"] - HEIZ_FEUER_AUS_K:
                     cur["aus"] = t
                 if a <= cur["pk"] - HEIZ_NEU_FALL_K:
-                    cur["tal"] = (t, a)
+                    cur["tal"] = (t, a, k, kessel_vor(t))
             elif a < cur["tal"][1]:
-                cur["tal"] = (t, a)
-            if cur["tal"] and a >= cur["tal"][1] + HEIZ_NEU_STEIG_K and d > 30:   # neues Feuer ab dem Tal
+                cur["tal"] = (t, a, k, kessel_vor(t))
+            ruhig = cur["tal"] is not None and (cur["tal"][3] is None or cur["tal"][2] - cur["tal"][3] <= HEIZ_NEU_KESSEL_K)
+            if cur["tal"] and a >= cur["tal"][1] + HEIZ_NEU_STEIG_K and d > 30 and ruhig:   # neues Feuer ab dem Tal
                 out.append({"s": cur["s"], "e": cur["tal"][0], "max": cur["max"], "aus": cur["aus"]})
-                cur = {"s": cur["tal"][0], "max": d, "pk": a, "aus": t, "tal": None}
+                cur = {"s": cur["tal"][0], "max": d, "pk": ag, "aus": t, "tal": None}
             elif d < 20:
                 out.append({"s": cur["s"], "e": t, "max": cur["max"], "aus": cur["aus"]})
                 cur = None
