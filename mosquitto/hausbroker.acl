@@ -32,6 +32,12 @@ topic write haus/heizung/stoerung_kessel_kalt
 topic write haus/heizung/stoerung_uebertemperatur
 topic write haus/heizung/asche_leeren
 topic write haus/heizung/sd_ok
+# Netz-Diagnose der Steuerung (ThingSpeak-Fehler, Ethernet-Neustarts, MQTT-Verbindungen, Laufzeit seit dem Start)
+topic write haus/heizung/thingspeak_status
+topic write haus/heizung/thingspeak_fehler
+topic write haus/heizung/thingspeak_neustarts
+topic write haus/heizung/mqtt_verbindungen
+topic write haus/heizung/laufzeit_s
 
 # PV-Anlage (Arduino Mega): schreibt Leistung und Energiewerte (und ihr Online-Topic samt Last Will)
 user pv

@@ -65,6 +65,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/heizung/fuellmode` | ja | `WENIG` / `NORMAL` / `VIEL` (Poti), sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/heizung/stoerung_zu_lange` `…/stoerung_wenig_schnitzel` `…/stoerung_kessel_kalt` `…/stoerung_uebertemperatur` `…/asche_leeren` | ja | `1` / `0`: Störungen bzw. Hinweis; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/heizung/sd_ok` | ja | `1` / `0`: SD-Karte in Ordnung; sofort bei Änderung, sonst alle 60 s | Austragungssteuerung |
+| `haus/heizung/thingspeak_status` `…/thingspeak_fehler` `…/thingspeak_neustarts` `…/mqtt_verbindungen` `…/laufzeit_s` | ja | Netz-Diagnose: Code des letzten ThingSpeak-Schreibens (`200` = ok), Fehler in Folge, Ethernet-Neustarts und MQTT-Verbindungen seit dem Start, Sekunden seit dem Start (fällt `laufzeit_s` zurück, ist der Arduino neu gestartet, sonst hing nur das Netz); bei Änderung, sonst alle 60 s | Austragungssteuerung |
 | `haus/prioritaet` | ja | **Vorrang Boiler/Auto**, gesetzt per Web-Ansicht oder `mosquitto_pub`: `boiler` (Standard, auch wenn das Topic fehlt) oder `auto`, siehe unten | Benutzer `stefan` → Boiler, Wallbox |
 | `haus/pv/leistung` | **nein** | aktuelle PV-Leistung in W, z. B. `2400` (`0` nachts), alle 2 s | PV-Anlage → Boilersteuerung |
 | `haus/pv/energie/tag` `…/monat` `…/jahr` `…/gestern` `…/letzter_monat` | ja | Energie in kWh, eine Nachkommastelle, einmal pro Minute | PV-Anlage |
