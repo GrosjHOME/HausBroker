@@ -26,18 +26,20 @@
   #vorrang small { display: block; margin-top: 8px; color: var(--leise); }
   label.merken { font-size: .85em; color: var(--leise); display: inline-flex; gap: 4px; align-items: center; }
   #status { color: var(--leise); margin-bottom: 14px; font-size: .9em; }
-  #gruppen { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
-  section { background: var(--karte); border-radius: 10px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  /* Spalten statt Raster: die Karten stehen in jeder Spalte mit gleichem Abstand untereinander, auch wenn sie verschieden hoch sind */
+  #gruppen { columns: 460px; column-gap: 14px; }
+  section { background: var(--karte); border-radius: 10px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); break-inside: avoid; margin-bottom: 5px; }
   h2 { font-size: 1.05em; margin: 2px 0 6px; text-transform: capitalize; display: flex; justify-content: space-between; }
   h2 small { font-weight: normal; color: var(--leise); text-transform: none; }
   table { width: 100%; border-collapse: collapse; }
   td { padding: 5px 4px; border-top: 1px solid var(--linie); vertical-align: top; font-size: .93em; }
-  td.name { color: var(--leise); width: 45%; word-break: break-word; }
+  td.name { color: var(--leise); width: 52%; overflow-wrap: break-word; }
   td.wert { font-weight: 600; word-break: break-word; }
   td.wert pre { margin: 0; font-weight: normal; font-size: .85em; white-space: pre-wrap; max-height: 12em; overflow: auto; }
   td.alter { color: var(--leise); font-size: .8em; text-align: right; white-space: nowrap; width: 1%; }
   tr.neu td.wert { color: var(--ok); }
   tr.alt td.alter { color: var(--alt); }
+  @media (max-width: 600px) { body { padding: 8px; } section { padding: 8px 10px; } }
 </style>
 </head>
 <body>
@@ -140,7 +142,11 @@ function nachricht(topic, payload, retained) {
   if (!z) {
     const tr = document.createElement('tr');
     tr.innerHTML = '<td class="name"></td><td class="wert"></td><td class="alter"></td>';
-    tr.cells[0].textContent = name;
+    // Umbruch bevorzugt nach "/" und "_" statt mitten im Wort
+    name.split(/(?<=[\/_])/).forEach((teil, i) => {
+      if (i) tr.cells[0].appendChild(document.createElement('wbr'));
+      tr.cells[0].appendChild(document.createTextNode(teil));
+    });
     tr.title = topic;
     tr.dataset.name = name;
     const nach = [...g.tbody.rows].find(r => r.dataset.name > name);
