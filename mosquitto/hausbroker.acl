@@ -63,14 +63,19 @@ topic read haus/boiler/ladeleistung
 topic read haus/boiler/online
 topic read haus/prioritaet
 topic write haus/wallbox/#
+# Reserveleistung per App: die Wallbox liest haus/wallbox/reserve_soll ("poti" oder Watt) und schreibt bei einem Poti-Impuls selbst "poti"
+# zurueck (die Regel "write haus/wallbox/#" erlaubt kein Lesen)
+topic readwrite haus/wallbox/reserve_soll
 
 # Tibber-Poller (Raspberry Pi): schreibt den ID.3-Ladezustand unter haus/auto/#
 user tibber
 topic write haus/auto/#
 
 # Zum Mitlesen und Testen (mosquitto_sub auf dem Pi oder am PC)
-# stefan setzt ausserdem den Vorrang Boiler/Auto (haus/prioritaet = "boiler" oder "auto"), z. B. ueber die Web-Ansicht
+# stefan setzt ausserdem den Vorrang Boiler/Auto (haus/prioritaet = "boiler" oder "auto") und die Reserveleistung der Wallbox
+# (haus/wallbox/reserve_soll = "poti" oder Watt), z. B. ueber die Web-Ansicht
 user stefan
 topic read haus/#
 topic write haus/prioritaet
+topic write haus/wallbox/reserve_soll
 topic read $SYS/#

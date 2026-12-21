@@ -97,6 +97,8 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/wallbox/ladestrom_vorgabe_a` `…/timeout_ms` | ja | Stromvorgabe an die Wallbox in A (eine Nachkommastelle) bzw. Timeout in ms (field6/5) | Wallbox-Steuerung |
 | `haus/wallbox/fahrzeugstatus` `…/status` | ja | `65` / `66` / `67` = A / B / C (IEC 61851, field8) und Klartext `Getrennt` / `Laedt nicht` / `Laedt`; wird bei jedem Wechsel sofort gesendet | Wallbox-Steuerung |
 | `haus/wallbox/phasen` `…/pv_leistung_w` `…/boiler_leistung_w` `…/reserve_leistung_w` `…/energie_ladevorgang_roh` | ja | `1` oder `3` Phasen; PV-, Boiler- und Reserveleistung in W, mit denen gerechnet wurde; Energie des Ladevorgangs unverändert aus Register 430/431 (Einheit ungeklärt) | Wallbox-Steuerung |
+| `haus/wallbox/reserve_soll` | ja | **Reserveleistung per App**, gesetzt per Dashboard (über Worker und Bridge), Web-Ansicht oder `mosquitto_pub`: `poti` (Standard, auch wenn das Topic fehlt) oder Watt von −11000 bis 11000, siehe unten | Benutzer `stefan`, Bridge, Wallbox-Steuerung (bei Poti-Impuls) |
+| `haus/wallbox/reserve_quelle` `…/reserve_poti_w` | ja | `poti` / `app`: woher die Reserve des letzten Regelzyklus kam; Stellung des Potis in W (auch im App-Modus) | Wallbox-Steuerung |
 | `haus/wallbox/pv_quelle` | ja | `mqtt` oder `thingspeak`: woher die PV-Leistung des letzten Regelzyklus kam | Wallbox-Steuerung |
 | `haus/wallbox/prioritaet` | ja | `boiler` / `auto`: so hat die Wallbox im letzten Regelzyklus gerechnet (bei `auto` ist `boiler_leistung_w` = `0`, nichts abgezogen) | Wallbox-Steuerung |
 | `haus/wallbox/online` | ja | `1` / `0` (Last Will) | Wallbox-Steuerung |
@@ -156,6 +158,26 @@ Regler nicht gegenseitig aufschaukeln:
 - Der gewählte Modus steht in `haus/boiler/prioritaet` bzw. `haus/wallbox/prioritaet`, so wie dort gerechnet wurde.
 - Die Retained-Nachricht überlebt einen Neustart des Brokers; nach einem Absturz kann sie bis zu 30 min
   alt sein (`autosave_interval`), dann gilt wieder der zuletzt gespeicherte Modus.
+
+### Reserveleistung der Wallbox per App
+
+Die Wallbox lädt mit PV − Boiler − Reserve. Die Reserve kommt standardmässig vom **Poti** an der Wallbox (A0, ±11,25 kW);
+`haus/wallbox/reserve_soll` (retained) ersetzt es durch einen **App-Wert**.
+
+- **Wert:** `poti` oder Watt (−11000 … 11000, ganze Zahl). Alles andere, ausserhalb des Bereichs oder eine gelöschte Nachricht heisst `poti`.
+- **Setzen:** im Dashboard (Wallbox-Tab, auch von unterwegs), auf der Web-Seite des Pi (Karte «Reserveleistung Wallbox», Benutzer `stefan`) oder
+  `mosquitto_pub -u stefan -P <Passwort> -r -t haus/wallbox/reserve_soll -m 2500` bzw. `-m poti`.
+- **Zurück auf Poti:** per Knopf, oder am Poti selbst: wird es in höchstens 5 s von über +10 kW auf unter −10 kW gewischt (ein Impuls), schreibt die
+  Wallbox selbst `poti` (retained) zurück. Fällt der Broker aus oder ist die Wallbox nicht verbunden, gilt ebenfalls das Poti. Kein automatischer Ablauf.
+- **Von unterwegs:** Die Bridge gleicht `reserve_soll` mit dem Cloudflare Worker (Pfad `/wallbox`, `WALLBOX_URL`, Passwort `PUMPWERK_TOKEN`) ab:
+  alle `RESERVE_INTERVALL_S` (10) Sekunden holt sie einen neuen Wunsch und setzt das Topic; ändert sich das Topic auf der Heimseite, meldet sie es zurück
+  (Schutz gegen Überschreiben: der Worker lehnt mit 409 ab, wenn inzwischen ein neuerer Wunsch kam; dann gewinnt dieser). Nach einem Neustart gilt der Stand im Broker.
+  Dazu meldet sie, womit die Wallbox rechnet (`reserve_leistung_w`, `reserve_quelle`, `reserve_poti_w`; gedrosselt: höchstens alle 15 s, nur bei Änderung ab 100 W, sonst alle 15 min).
+  Ohne `WALLBOX_URL` ist das aus; die Wallbox rechnet dann mit dem Topic bzw. dem Poti, aber das Dashboard erreicht sie nicht.
+- **ACL:** `wallbox` liest und schreibt `haus/wallbox/reserve_soll`, `stefan` schreibt es.
+- **Einrichtung:** `git pull`, `sudo ./setup.sh` (ACL und `WALLBOX_URL` in `bridge.env`; `PUMPWERK_TOKEN` ist schon gesetzt), danach `sudo systemctl restart hausbroker-bridge`.
+  Im Worker braucht es keine neuen Secrets, aber ein `npx wrangler deploy` (neuer Pfad `/wallbox`). Die Wallbox-Firmware muss neu aufgespielt werden (USB).
+- Tests ohne Broker: `python tests/bridge_test.py`.
 
 ### Pumpwerk-Ereignisse an den Cloudflare Worker
 
@@ -323,7 +345,7 @@ sqlite3 /mnt/hausbroker-usb/hausbroker.sqlite ".backup '/tmp/hausbroker-sicherun
 
 Die Kopie kann dann zum Beispiel mit `scp` auf den PC geholt werden.
 
-Tests ohne Broker: `python tests/logger_test.py`.
+Tests ohne Broker: `python tests/logger_test.py` (Reserve-Abgleich der Bridge: `python tests/bridge_test.py`).
 
 ## SD-Karte
 

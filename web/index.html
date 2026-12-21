@@ -15,15 +15,23 @@
   form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
   input, button { padding: 7px 9px; font: inherit; border: 1px solid var(--linie); border-radius: 6px; background: var(--karte); color: var(--text); }
   button { cursor: pointer; }
-  #vorrang { background: var(--karte); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-  #vorrang strong { display: block; margin-bottom: 8px; }
+  #vorrang, #reserve { background: var(--karte); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  #vorrang strong, #reserve strong { display: block; margin-bottom: 8px; }
   #vorrang .schalter { display: flex; border: 1px solid var(--linie); border-radius: 10px; overflow: hidden; max-width: 460px; }
   #vorrang .schalter button { flex: 1; padding: 14px 10px; font-size: 1.1em; border: 0; border-radius: 0; background: var(--karte); }
   #vorrang .schalter button + button { border-left: 1px solid var(--linie); }
   #vorrang .schalter button.aktiv { background: var(--ok); color: #fff; font-weight: 700; }
   #vorrang .schalter button:disabled { cursor: not-allowed; }
   #vorrang .schalter button:disabled:not(.aktiv) { color: var(--leise); }
-  #vorrang small { display: block; margin-top: 8px; color: var(--leise); }
+  #vorrang small, #reserve small { display: block; margin-top: 8px; color: var(--leise); }
+  #reserve .regler { display: flex; gap: 10px; align-items: center; max-width: 460px; margin-bottom: 10px; }
+  #reserve .regler input[type=range] { flex: 1; padding: 0; }
+  #reserve .regler input[type=number] { width: 6.5em; }
+  #reserve .schalter { display: flex; border: 1px solid var(--linie); border-radius: 10px; overflow: hidden; max-width: 460px; }
+  #reserve .schalter button { flex: 1; padding: 12px 10px; font-size: 1.05em; border: 0; border-radius: 0; background: var(--karte); }
+  #reserve .schalter button + button { border-left: 1px solid var(--linie); }
+  #reserve .schalter button:disabled { cursor: not-allowed; color: var(--leise); }
+  #reserve-ist { font-weight: 600; margin-bottom: 8px; }
   label.merken { font-size: .85em; color: var(--leise); display: inline-flex; gap: 4px; align-items: center; }
   #status { color: var(--leise); margin-bottom: 14px; font-size: .9em; }
   /* Spalten statt Raster: die Karten stehen in jeder Spalte mit gleichem Abstand untereinander, auch wenn sie verschieden hoch sind */
@@ -51,6 +59,19 @@
     <button id="vorrang-auto" type="button" disabled>Auto zuerst</button>
   </div>
   <small id="vorrang-hinweis">Zum Umschalten unten anmelden (Passwort merken: dann geht es ab dem naechsten Mal sofort).</small>
+</div>
+<div id="reserve">
+  <strong>Reserveleistung Wallbox</strong>
+  <div id="reserve-ist">–</div>
+  <div class="regler">
+    <input id="reserve-regler" type="range" min="-11" max="11" step="0.1" value="0" disabled aria-label="Reserve in kW">
+    <input id="reserve-zahl" type="number" min="-11" max="11" step="0.1" value="0" disabled aria-label="Reserve in kW"> kW
+  </div>
+  <div class="schalter">
+    <button id="reserve-setzen" type="button" disabled>Setzen</button>
+    <button id="reserve-poti" type="button" disabled>Zurück auf Poti</button>
+  </div>
+  <small id="reserve-hinweis">Zum Setzen unten anmelden. Gilt ab dem nächsten Regelzyklus der Wallbox (höchstens 1 min).</small>
 </div>
 <form id="login">
   <input id="user" placeholder="Benutzer" value="stefan" autocomplete="username" size="10">
@@ -95,6 +116,58 @@ function vorrangSetzen(wert) {
 }
 el('vorrang-boiler').addEventListener('click', () => vorrangSetzen('boiler'));
 el('vorrang-auto').addEventListener('click', () => vorrangSetzen('auto'));
+
+// Reserveleistung der Wallbox: haus/wallbox/reserve_soll (retained) = "poti" oder Watt (-11000 .. 11000).
+// Die Wallbox meldet zurueck, womit sie rechnet: reserve_leistung_w, reserve_quelle ("poti" | "app"), reserve_poti_w.
+const TOPIC_RESERVE_SOLL = 'haus/wallbox/reserve_soll';
+const TOPICS_RESERVE_IST = ['haus/wallbox/reserve_leistung_w', 'haus/wallbox/reserve_quelle', 'haus/wallbox/reserve_poti_w'];
+const RESERVE_MAX_KW = 11;
+const reserve = { soll: null, w: null, quelle: null, poti: null };
+const kw = w => (w / 1000).toFixed(1).replace('-0.0', '0.0') + ' kW';
+function reserveFreigeben(frei) {
+  for (const id of ['reserve-regler', 'reserve-zahl', 'reserve-setzen', 'reserve-poti']) el(id).disabled = !frei;
+}
+function reserveAnzeigen() {
+  const q = reserve.quelle === 'app' ? 'App' : reserve.quelle === 'poti' ? 'Poti' : null;
+  let t = 'Wallbox rechnet mit: ' + (reserve.w === null ? '–' : kw(reserve.w) + (q ? ' (' + q + ')' : ''));
+  if (reserve.poti !== null && reserve.quelle === 'app') t += ' · Poti steht auf ' + kw(reserve.poti);
+  el('reserve-ist').textContent = t;
+  if (reserve.soll !== null) {
+    el('reserve-hinweis').textContent = 'Wunsch: ' + (reserve.soll === 'poti' ? 'Poti' : kw(Number(reserve.soll))) +
+      '. Gilt ab dem nächsten Regelzyklus der Wallbox (höchstens 1 min).';
+  }
+  // Regler nur nachfuehren, solange niemand daran ist
+  const aktiv = document.activeElement;
+  if (reserve.w !== null && aktiv !== el('reserve-regler') && aktiv !== el('reserve-zahl')) {
+    el('reserve-regler').value = el('reserve-zahl').value = Math.max(-RESERVE_MAX_KW, Math.min(RESERVE_MAX_KW, reserve.w / 1000)).toFixed(1);
+  }
+}
+function reserveNachricht(t, text) {
+  if (t === TOPIC_RESERVE_SOLL) reserve.soll = text.trim() === '' ? 'poti' : text.trim();
+  else if (t === TOPICS_RESERVE_IST[0]) reserve.w = isNaN(Number(text)) || text.trim() === '' ? null : Number(text);
+  else if (t === TOPICS_RESERVE_IST[1]) reserve.quelle = text.trim();
+  else if (t === TOPICS_RESERVE_IST[2]) reserve.poti = isNaN(Number(text)) || text.trim() === '' ? null : Number(text);
+  else return;
+  reserveAnzeigen();
+}
+function reserveSenden(nutzlast) {
+  if (!client || !client.connected) { status('Nicht verbunden'); return; }
+  el('reserve-hinweis').textContent = 'sende ...';
+  client.publish(TOPIC_RESERVE_SOLL, nutzlast, { retain: true, qos: 1 }, err => {
+    if (err) status('Reserve setzen fehlgeschlagen: ' + err.message);
+  });
+}
+el('reserve-regler').addEventListener('input', () => { el('reserve-zahl').value = Number(el('reserve-regler').value).toFixed(1); });
+el('reserve-zahl').addEventListener('input', () => { el('reserve-regler').value = el('reserve-zahl').value; });
+el('reserve-setzen').addEventListener('click', () => {
+  const k = Number(el('reserve-zahl').value);
+  if (el('reserve-zahl').value.trim() === '' || !isFinite(k) || Math.abs(k) > RESERVE_MAX_KW) {
+    el('reserve-hinweis').textContent = 'Bitte einen Wert zwischen -' + RESERVE_MAX_KW + ' und ' + RESERVE_MAX_KW + ' kW eingeben.';
+    return;
+  }
+  reserveSenden(String(Math.round(k * 1000)));
+});
+el('reserve-poti').addEventListener('click', () => reserveSenden('poti'));
 
 function status(t) { el('status').textContent = t; }
 
@@ -205,14 +278,16 @@ el('login').addEventListener('submit', e => {
   client.on('connect', () => {
     status('Verbunden mit ' + (location.hostname || 'hausbroker.local') + ':9001' + ', abonniert: ' + filter);
     vorrangFreigeben(true);
-    client.subscribe(TOPIC_VORRANG);   // auch wenn der Filter es nicht enthaelt
+    reserveFreigeben(true);
+    client.subscribe([TOPIC_VORRANG, TOPIC_RESERVE_SOLL, ...TOPICS_RESERVE_IST]);   // auch wenn der Filter sie nicht enthaelt
     client.subscribe(filter, err => { if (err) status('Abonnieren fehlgeschlagen: ' + err.message); });
   });
   client.on('reconnect', () => status('Verbinde neu ...'));
   client.on('error', err => status('Fehler: ' + err.message));
-  client.on('close', () => { status('Verbindung getrennt'); vorrangFreigeben(false); });
+  client.on('close', () => { status('Verbindung getrennt'); vorrangFreigeben(false); reserveFreigeben(false); });
   client.on('message', (t, msg, packet) => {
     if (t === TOPIC_VORRANG) vorrangAnzeigen(msg.toString());
+    reserveNachricht(t, msg.toString());
     nachricht(t, msg.toString(), packet.retain);
   });
 });

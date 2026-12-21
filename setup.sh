@@ -78,6 +78,14 @@ if ! grep -q '^PUMPWERK_URL=' "$ENVF"; then
   } >> "$ENVF"
   echo "Hinweis: PUMPWERK_TOKEN in $ENVF eintragen, sonst bleibt die Weitergabe der Pumpwerk-Ereignisse aus."
 fi
+# Reserveleistung der Wallbox per App (Worker /wallbox): Adresse und Intervall nachtragen, das Passwort ist PUMPWERK_TOKEN (schon oben)
+if ! grep -q '^WALLBOX_URL=' "$ENVF"; then
+  {
+    echo "# Reserveleistung der Wallbox per App (Worker /wallbox); braucht PUMPWERK_TOKEN"
+    sed -n 's/^\(WALLBOX_URL=.*\)$/\1/p;s/^\(RESERVE_INTERVALL_S=.*\)$/\1/p' "$REPO/bridge/bridge.env.example"
+  } >> "$ENVF"
+  echo "Hinweis: WALLBOX_URL in $ENVF eingetragen; die Reserve per App laeuft, sobald PUMPWERK_TOKEN gesetzt ist."
+fi
 benutzer_anlegen heizung ""   # dieses Passwort kommt in Secrets.h der Austragungssteuerung
 benutzer_anlegen pv ""        # dieses Passwort kommt in Secrets.h der PV-Anlage
 benutzer_anlegen boiler ""    # dieses Passwort kommt in Secrets.h der Boilersteuerung

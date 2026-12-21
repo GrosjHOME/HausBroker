@@ -22,6 +22,14 @@ Pumpwerk-Ereignisse: Der Pumpwerk-Logger meldet jedes Ein-/Ausschalten als JSON 
   laeuft, gehen verloren (der Logger sendet sie ohne Zustellgarantie).
   Topic:   haus/bridge/ereignisse_offen  (retained)  Anzahl noch nicht an den Worker gesendeter Ereignisse
 
+Reserveleistung der Wallbox per App: Das Dashboard schreibt den Wunsch an den Cloudflare Worker (Pfad /wallbox); die Bridge holt ihn
+  alle RESERVE_INTERVALL_S Sekunden und setzt das Topic haus/wallbox/reserve_soll (retained: "poti" oder Watt), das die Wallbox
+  liest. Aendert sich das Topic auf der Heimseite (Poti-Impuls an der Wallbox, Regler auf der Pi-Webseite), meldet die Bridge es an
+  den Worker zurueck (nur wenn der Worker seit dem letzten Abgleich nichts Neueres hat: basisRev). Ausserdem meldet sie, was die
+  Wallbox wirklich nutzt (haus/wallbox/reserve_leistung_w, reserve_quelle, reserve_poti_w), damit das Dashboard "uebernommen" zeigt.
+  Nach einem Neustart gewinnt der Stand im Broker (die Wallbox rechnet damit), nicht der des Workers.
+  Ohne WALLBOX_URL (und PUMPWERK_TOKEN) ist das abgeschaltet.
+
 Die Nutzlast wird bei jedem Abruf neu publiziert (auch unveraendert), damit die Steuerung am
 Eintreffen sieht, dass die Kette Worker -> Bridge -> Broker lebt.
 
@@ -34,6 +42,8 @@ Konfiguration ueber Umgebungsvariablen (systemd: /etc/hausbroker/bridge.env):
                         Weitergabe der Pumpwerk-Ereignisse ein
   PUMPWERK_TOKEN        Passwort, dasselbe wie das Secret PUMPWERK_TOKEN im Worker
   EREIGNIS_DATEI        Warteschlange auf Platte (/var/lib/hausbroker/pumpwerk_ereignisse.jsonl)
+  WALLBOX_URL           Web-Adresse des Workers /wallbox; schaltet zusammen mit PUMPWERK_TOKEN die Reserve per App ein
+  RESERVE_INTERVALL_S (10)  so oft fragt die Bridge den Worker nach einem neuen Wunsch
 """
 
 import json
@@ -54,7 +64,16 @@ TOPIC_ASCHE_JSON = "haus/heizung/asche/json"
 TOPIC_ONLINE = "haus/bridge/online"
 TOPIC_PUMPWERK_EREIGNIS = "haus/pumpwerk/ereignis"
 TOPIC_EREIGNISSE_OFFEN = "haus/bridge/ereignisse_offen"
+TOPIC_RESERVE_SOLL = "haus/wallbox/reserve_soll"
+TOPIC_RESERVE_IST_W = "haus/wallbox/reserve_leistung_w"
+TOPIC_RESERVE_QUELLE = "haus/wallbox/reserve_quelle"
+TOPIC_RESERVE_POTI = "haus/wallbox/reserve_poti_w"
 UNBEKANNT = "-1;-1"
+
+RESERVE_MAX_W = 11000           # wie Config::RESERVE_APP_MAX_W der Wallbox und MAX_W in wallbox.ts
+IST_MIN_ABSTAND_S = 15          # zwischen zwei Meldungen der Wallbox-Ist-Werte an den Worker
+IST_HERZSCHLAG_S = 900          # sonst alle 15 min, damit das Dashboard sieht, dass die Meldung frisch ist
+IST_MIN_AENDERUNG_W = 100       # kleinere Schwankungen des Potis werden nicht gemeldet
 
 MIN_EPOCHE = 1_700_000_000      # kleinere Zeitstempel sind Unsinn (Logger ohne Uhr) -> Empfangszeit einsetzen
 MAX_PRO_POST = 200              # wie MAX_PRO_POST in pumpwerk.ts
@@ -230,6 +249,185 @@ def sender_schleife(warteschlange, url, token, stopp, melde_offen=None, takt_s=S
         stopp.wait(pause)
 
 
+# --- Reserveleistung der Wallbox per App -------------------------------------------------------------------
+
+def reserve_normalisieren(roh):
+    """Nutzlast von haus/wallbox/reserve_soll -> "poti" oder ganze Zahl als Text. Wie die Wallbox: Ungueltiges, Leeres
+    (geloeschte retained Nachricht) und Werte ausserhalb von +-RESERVE_MAX_W bedeuten "poti"."""
+    if isinstance(roh, (bytes, bytearray)):
+        try:
+            roh = roh.decode("utf-8")
+        except UnicodeDecodeError:
+            return "poti"
+    text = str(roh).strip()
+    try:
+        w = float(text)
+    except ValueError:
+        return "poti"
+    if w != w or abs(w) > RESERVE_MAX_W:   # NaN oder zu gross
+        return "poti"
+    return str(int(round(w)))
+
+
+def worker_post(url, token, body, timeout=20):
+    """POST an wallbox.ts mit dem Bridge-Token; gibt (Status, Antwort) zurueck, auch bei 4xx (z. B. 409)."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers={
+        "Content-Type": "application/json",
+        "X-Pumpwerk-Token": token,
+        "User-Agent": "HausBroker-Bridge",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8"))
+        except (ValueError, OSError):
+            return e.code, {}
+
+
+class ReserveAbgleich:
+    """Haelt reserve_soll zwischen Worker (App) und Broker (Wallbox) gleich.
+
+    hole()        -> Antwort von GET /wallbox (dict) oder wirft einen Fehler
+    sende(body)   -> (Status, dict) von POST /wallbox
+    publiziere(t) -> setzt haus/wallbox/reserve_soll (retained) auf den Text t
+    Alles laeuft in einem Thread (abgleich()); nur broker_nachricht()/ist_nachricht() werden aus dem MQTT-Thread gerufen
+    und setzen nur einfache Werte."""
+
+    def __init__(self, hole, sende, publiziere, jetzt=time.monotonic):
+        self._hole, self._sende, self._publiziere, self._jetzt = hole, sende, publiziere, jetzt
+        self.rev = None             # rev des Workers beim letzten Abgleich
+        self.worker_soll = None     # soll des Workers beim letzten Abgleich (Text)
+        self.broker_soll = None     # zuletzt am Broker gesehen (Text), None = noch keine Nachricht
+        self.ist = {}               # "w", "quelle", "poti_w" aus den Wallbox-Topics
+        self._ist_gesendet = None   # (quelle, w) der letzten Meldung
+        self._ist_zeit = None
+        self.fehler = False         # fuer das Protokoll: nur Aenderungen melden
+        self.broker_bereit = lambda: True   # main(): client.is_connected - ohne Broker nichts abgleichen
+
+    # --- MQTT-Seite
+    def broker_nachricht(self, roh):
+        self.broker_soll = reserve_normalisieren(roh)
+
+    def ist_nachricht(self, topic, roh):
+        try:
+            text = roh.decode("utf-8").strip() if isinstance(roh, (bytes, bytearray)) else str(roh).strip()
+        except UnicodeDecodeError:
+            return
+        if topic == TOPIC_RESERVE_QUELLE:
+            if text in ("poti", "app"):
+                self.ist["quelle"] = text
+            return
+        try:
+            w = float(text)
+        except ValueError:
+            return
+        if w == w and abs(w) <= 100000:
+            self.ist["w" if topic == TOPIC_RESERVE_IST_W else "poti_w"] = w
+
+    # --- Worker-Seite
+    def abgleich(self):
+        """Ein Durchlauf: Worker lesen und mit dem Broker abgleichen. Gibt True zurueck, wenn der Worker erreichbar war."""
+        if not self.broker_bereit():
+            return False   # erst verbunden sein: sonst fehlt der retained Stand des Brokers und der Worker wuerde ihn ueberschreiben
+        try:
+            d = self._hole()
+            soll = d["soll"]
+            soll_text = "poti" if soll == "poti" else str(int(round(float(soll))))
+            rev = int(d["rev"])
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, TypeError, OSError) as e:
+            self._fehler("Wallbox-Reserve: Worker nicht erreichbar oder unverstaendlich (%s)" % e)
+            return False
+        self._ok()
+
+        if self.rev is None:
+            # Erster Abgleich nach dem Start: der Stand im Broker gilt (die Wallbox rechnet damit)
+            self.rev, self.worker_soll = rev, soll_text
+            if self.broker_soll is None:
+                self._publiziere(soll_text)
+                self.broker_soll = soll_text
+                log.info("Wallbox-Reserve: Broker hatte nichts, Worker-Stand %s gesetzt", soll_text)
+            elif self.broker_soll != soll_text:
+                self._an_worker(self.broker_soll)
+            return True
+
+        if rev != self.rev:
+            # neuer Wunsch im Worker (App): er gewinnt und geht an den Broker
+            self.rev, self.worker_soll = rev, soll_text
+            if self.broker_soll != soll_text:
+                self._publiziere(soll_text)
+                self.broker_soll = soll_text
+                log.info("Wallbox-Reserve: neuer Wunsch aus der App: %s", soll_text)
+        elif self.broker_soll is not None and self.broker_soll != self.worker_soll:
+            # Aenderung auf der Heimseite (Poti-Impuls, Pi-Webseite): zurueck an den Worker
+            self._an_worker(self.broker_soll)
+        return True
+
+    def _an_worker(self, text):
+        status, d = self._sende({"soll": "poti" if text == "poti" else int(text), "basisRev": self.rev})
+        if status == 200:
+            self.rev, self.worker_soll = int(d["rev"]), text
+            log.info("Wallbox-Reserve: Aenderung am Broker an den Worker gemeldet: %s", text)
+        elif status == 409:
+            log.info("Wallbox-Reserve: Worker hat einen neueren Wunsch, der Stand vom Broker wird verworfen")
+            # beim naechsten Abgleich ist rev anders -> der Wunsch des Workers geht an den Broker
+        else:
+            log.warning("Wallbox-Reserve: Worker lehnt die Meldung ab (HTTP %s)", status)
+
+    def ist_melden(self):
+        """Meldet, was die Wallbox nutzt, nur bei Aenderung (oder alle IST_HERZSCHLAG_S). Gibt True zurueck, wenn gesendet."""
+        w, q = self.ist.get("w"), self.ist.get("quelle")
+        if w is None or q is None:
+            return False
+        jetzt = self._jetzt()
+        if self._ist_zeit is not None and jetzt - self._ist_zeit < IST_MIN_ABSTAND_S:
+            return False
+        if self._ist_gesendet is not None:
+            alte_q, altes_w = self._ist_gesendet
+            if q == alte_q and abs(w - altes_w) < IST_MIN_AENDERUNG_W and jetzt - self._ist_zeit < IST_HERZSCHLAG_S:
+                return False
+        body = {"ist": {"w": w, "quelle": q}}
+        if "poti_w" in self.ist:
+            body["ist"]["poti_w"] = self.ist["poti_w"]
+        try:
+            status, _ = self._sende(body)
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
+            self._fehler("Wallbox-Reserve: Ist-Meldung fehlgeschlagen (%s)" % e)
+            return False
+        if status != 200:
+            log.warning("Wallbox-Reserve: Worker lehnt die Ist-Meldung ab (HTTP %s)", status)
+            self._ist_zeit = jetzt   # nicht im Sekundentakt wiederholen
+            return False
+        self._ist_gesendet, self._ist_zeit = (q, w), jetzt
+        return True
+
+    def _fehler(self, text):
+        if not self.fehler:
+            log.warning(text)
+        self.fehler = True
+
+    def _ok(self):
+        if self.fehler:
+            log.info("Wallbox-Reserve: Worker wieder erreichbar")
+        self.fehler = False
+
+
+def reserve_schleife(abgleich, stopp, intervall_s):
+    """Fragt alle intervall_s Sekunden den Worker und meldet die Ist-Werte der Wallbox."""
+    erster = True
+    while not stopp.is_set():
+        if erster:
+            stopp.wait(3)   # der Broker liefert den retained Stand gleich nach dem Verbinden
+            erster = False
+        try:
+            if abgleich.abgleich():
+                abgleich.ist_melden()
+        except Exception:   # noqa: BLE001 - die Schleife darf nie sterben
+            log.exception("Wallbox-Reserve: unerwarteter Fehler")
+        stopp.wait(intervall_s)
+
+
 def neuer_client(client_id):
     # paho-mqtt 2.x verlangt die Callback-API-Version, 1.x kennt sie nicht
     try:
@@ -259,13 +457,41 @@ def main():
     elif pumpwerk_url or pumpwerk_token:
         log.warning("Pumpwerk-Ereignisse AUS: PUMPWERK_URL und PUMPWERK_TOKEN muessen beide gesetzt sein")
 
+    # Reserveleistung der Wallbox per App (nur mit WALLBOX_URL und PUMPWERK_TOKEN)
+    wallbox_url = env("WALLBOX_URL")
+    reserve = None
+    if wallbox_url and pumpwerk_token:
+        def reserve_hole():
+            return hole_json(wallbox_url)
+
+        def reserve_sende(body):
+            return worker_post(wallbox_url, pumpwerk_token, body)
+
+        def reserve_publiziere(text):
+            client.publish(TOPIC_RESERVE_SOLL, text, qos=1, retain=True)
+
+        reserve = ReserveAbgleich(reserve_hole, reserve_sende, reserve_publiziere)
+        reserve.broker_bereit = client.is_connected
+    elif wallbox_url or env("RESERVE_INTERVALL_S"):
+        log.warning("Wallbox-Reserve AUS: WALLBOX_URL und PUMPWERK_TOKEN muessen beide gesetzt sein")
+
     def verbunden(c, _userdata, _flags, rc, _props=None):
         log.info("MQTT verbunden (%s)", rc)
         c.publish(TOPIC_ONLINE, "1", qos=1, retain=True)
         if warteschlange is not None:
             c.subscribe(TOPIC_PUMPWERK_EREIGNIS, qos=1)   # nach jedem Verbinden neu (clean session)
+        if reserve is not None:
+            for t in (TOPIC_RESERVE_SOLL, TOPIC_RESERVE_IST_W, TOPIC_RESERVE_QUELLE, TOPIC_RESERVE_POTI):
+                c.subscribe(t, qos=1)
 
     def nachricht(_c, _userdata, msg):
+        if reserve is not None:
+            if msg.topic == TOPIC_RESERVE_SOLL:
+                reserve.broker_nachricht(msg.payload)
+                return
+            if msg.topic in (TOPIC_RESERVE_IST_W, TOPIC_RESERVE_QUELLE, TOPIC_RESERVE_POTI):
+                reserve.ist_nachricht(msg.topic, msg.payload)
+                return
         if warteschlange is None or msg.topic != TOPIC_PUMPWERK_EREIGNIS:
             return
         e = ereignis_aus_nachricht(msg.payload, time.time())
@@ -292,6 +518,11 @@ def main():
         threading.Thread(target=sender_schleife, name="pumpwerk-sender", daemon=True,
                          args=(warteschlange, pumpwerk_url, pumpwerk_token, stopp, melde_offen)).start()
         log.info("Pumpwerk-Ereignisse werden an den Worker weitergegeben")
+
+    if reserve is not None:
+        threading.Thread(target=reserve_schleife, name="wallbox-reserve", daemon=True,
+                         args=(reserve, stopp, int(env("RESERVE_INTERVALL_S", "10")))).start()
+        log.info("Wallbox-Reserve per App eingeschaltet (%s)", wallbox_url)
 
     while not stopp.is_set():
         try:
