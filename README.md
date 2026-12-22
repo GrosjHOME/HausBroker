@@ -259,7 +259,10 @@ MQTT-Programm wie MQTT Explorer.
 Im Browser: **<http://hausbroker.local:8080/>** (oder `http://192.168.0.50:8080/`)
 öffnen, Benutzer und Passwort eingeben. Die Seite durchsucht den MQTT-Baum unter
 `haus/#` und zeigt pro Gruppe (`heizung`, `pv`, `boiler`, `bridge`, …) eine Karte
-mit allen Werten und ihrem Alter; neue Topics erscheinen von selbst. Die Seite liefert
+mit allen Werten und ihrem Alter; neue Topics erscheinen von selbst. In der Karte stehen
+zusammengehörende Topics unter einer kleinen Titelzeile: Gruppe ist der Teil vor dem ersten `/`
+(`diagnose/…`), sonst vor dem ersten `_` (`stoerung_…`, `kessel_…`); einzelne Werte stehen
+ohne Titel zuoberst. Die Seite liefert
 der Dienst `hausbroker-web` (Python, Port 8080); sie verbindet sich per WebSocket
 (`ws://…:9001/mqtt`) mit dem Broker.
 Fremde Web-Clients über HTTPS (z. B. MQTTX Web) funktionieren nicht, weil sie kein

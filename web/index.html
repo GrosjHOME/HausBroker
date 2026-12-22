@@ -45,6 +45,9 @@
   td.wert { font-weight: 600; word-break: break-word; }
   td.wert pre { margin: 0; font-weight: normal; font-size: .85em; white-space: pre-wrap; max-height: 12em; overflow: auto; }
   td.alter { color: var(--leise); font-size: .8em; text-align: right; white-space: nowrap; width: 1%; }
+  /* Titelzeile einer Untergruppe (diagnose/..., stoerung_...): klein und leise, die Linie darunter kommt von der ersten Zeile der Gruppe */
+  tr.ug td { border-top: 0; padding: 12px 4px 2px; font-size: .72em; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--leise); }
+  tr.ug:first-child td { padding-top: 2px; }
   tr.neu td.wert { color: var(--ok); }
   tr.alt td.alter { color: var(--alt); }
   @media (max-width: 600px) { body { padding: 8px; } section { padding: 8px 10px; } }
@@ -90,6 +93,8 @@
 // Sie baut die Anzeige aus allem, was unter dem Filter
 // ankommt: eine Karte pro Gruppe (die Ebene nach dem festen Teil des Filters,
 // z. B. haus/pv/... -> Gruppe "pv"), darin alle Topics mit Wert und Alter.
+// Innerhalb der Karte stehen zusammengehoerende Topics unter einer kleinen Titelzeile
+// (diagnose/..., stoerung_..., kessel_...), siehe untergruppe() und karteOrdnen().
 
 const el = id => document.getElementById(id);
 let client, praefix = '';
@@ -191,6 +196,41 @@ function gruppeHolen(name) {
   return gruppen[name] = { karte, tbody: karte.querySelector('tbody'), zeilen: {} };
 }
 
+// Untergruppe eines Topics innerhalb der Karte: der Teil vor dem ersten "/" (diagnose/thingspeak_fehler ->
+// diagnose), sonst der Teil vor dem ersten "_" (stoerung_zu_lange -> stoerung), sonst der ganze Name
+// (asche gehoert so zu asche/json und asche_leeren). Gilt fuer alle Geraete, ohne feste Liste.
+function untergruppe(name) {
+  const i = name.indexOf('/');
+  if (i > 0) return name.slice(0, i);
+  const j = name.indexOf('_');
+  return j > 0 ? name.slice(0, j) : name;
+}
+
+// Zeilen einer Karte ordnen: zuerst die einzelnen Werte, dann die Untergruppen (ab 2 Werten), jede mit
+// einer Titelzeile. Verschiebt nur die bestehenden Zeilen; Wert, Alter und Hervorhebung bleiben erhalten.
+function karteOrdnen(g) {
+  g.ordnen = null;
+  const anzahl = {};
+  const namen = Object.keys(g.zeilen);
+  for (const n of namen) anzahl[untergruppe(n)] = (anzahl[untergruppe(n)] || 0) + 1;
+  const schluessel = n => (anzahl[untergruppe(n)] < 2 ? '0' : '1' + untergruppe(n)) + '\n' + n;
+  namen.sort((a, b) => { const ka = schluessel(a), kb = schluessel(b); return ka < kb ? -1 : ka > kb ? 1 : 0; });
+  g.tbody.querySelectorAll('tr.ug').forEach(tr => tr.remove());
+  let letzte = null;
+  for (const n of namen) {
+    const u = anzahl[untergruppe(n)] < 2 ? null : untergruppe(n);
+    if (u !== null && u !== letzte) {
+      const tr = document.createElement('tr');
+      tr.className = 'ug';
+      tr.innerHTML = '<td colspan="3"></td>';
+      tr.cells[0].textContent = u;
+      g.tbody.appendChild(tr);
+    }
+    letzte = u;
+    g.tbody.appendChild(g.zeilen[n].tr);
+  }
+}
+
 function wertSetzen(td, text) {
   td.textContent = '';
   const t = text.trim();
@@ -222,9 +262,10 @@ function nachricht(topic, payload, retained) {
     });
     tr.title = topic;
     tr.dataset.name = name;
-    const nach = [...g.tbody.rows].find(r => r.dataset.name > name);
-    g.tbody.insertBefore(tr, nach || null);
+    g.tbody.appendChild(tr);
     z = g.zeilen[name] = { tr };
+    // einmal ordnen, auch wenn beim Verbinden viele Topics auf einmal kommen
+    if (!g.ordnen) g.ordnen = setTimeout(() => karteOrdnen(g), 0);
   }
   wertSetzen(z.tr.cells[1], payload);
   // Retained beim Verbinden: Alter unbekannt, erst ab der ersten Live-Nachricht zaehlt es.
