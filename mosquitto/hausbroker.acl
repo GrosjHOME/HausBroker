@@ -30,6 +30,10 @@ topic write haus/heizung/stoerung_zu_lange
 topic write haus/heizung/stoerung_wenig_schnitzel
 topic write haus/heizung/stoerung_kessel_kalt
 topic write haus/heizung/stoerung_uebertemperatur
+topic write haus/heizung/stoerung_uebertemperatur_bunker
+topic write haus/heizung/stoerung_fuehler_kessel_oben
+topic write haus/heizung/stoerung_fuehler_kessel_mitte
+topic write haus/heizung/stoerung_fuehler_vor_bunker
 topic write haus/heizung/asche_leeren
 topic write haus/heizung/sd_ok
 # Netz-Diagnose der Steuerung (ThingSpeak-Fehler, Ethernet-Neustarts, MQTT-Verbindungen, Laufzeit seit dem Start):
