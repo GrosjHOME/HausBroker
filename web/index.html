@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HausBroker</title>
 <style>
-  :root { --bg:#f3f4f6; --karte:#fff; --text:#1f2937; --leise:#6b7280; --linie:#e5e7eb; --ok:#15803d; --alt:#b45309; }
+  :root { --bg:#f3f4f6; --karte:#fff; --text:#1f2937; --leise:#6b7280; --linie:#e5e7eb; --ok:#15803d; --alt:#b45309; --kopf:#475569; --kopf-text:#fff; --kopf-leise:#e2e8f0; --gruppe:#e8eaed; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#111827; --karte:#1f2937; --text:#f3f4f6; --leise:#9ca3af; --linie:#374151; --ok:#4ade80; --alt:#fbbf24; }
+    :root { --bg:#111827; --karte:#1f2937; --text:#f3f4f6; --leise:#9ca3af; --linie:#374151; --ok:#4ade80; --alt:#fbbf24; --kopf:#475569; --kopf-text:#fff; --kopf-leise:#e2e8f0; --gruppe:#2d3a4b; }
   }
   * { box-sizing: border-box; }
   body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
@@ -15,8 +15,9 @@
   form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
   input, button { padding: 7px 9px; font: inherit; border: 1px solid var(--linie); border-radius: 6px; background: var(--karte); color: var(--text); }
   button { cursor: pointer; }
-  #vorrang, #reserve { background: var(--karte); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-  #vorrang strong, #reserve strong { display: block; margin-bottom: 8px; }
+  #vorrang, #reserve, #verbindung { background: var(--karte); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  /* Titel als Balken wie bei den Karten der Geraete (h2) */
+  #vorrang strong, #reserve strong, #verbindung strong { display: block; margin: -12px -14px 12px; padding: 9px 14px; border-radius: 10px 10px 0 0; background: var(--kopf); color: var(--kopf-text); font-size: 1.05em; }
   #vorrang .schalter { display: flex; border: 1px solid var(--linie); border-radius: 10px; overflow: hidden; max-width: 460px; }
   #vorrang .schalter button { flex: 1; padding: 14px 10px; font-size: 1.1em; border: 0; border-radius: 0; background: var(--karte); }
   #vorrang .schalter button + button { border-left: 1px solid var(--linie); }
@@ -33,35 +34,50 @@
   #reserve .schalter button:disabled { cursor: not-allowed; color: var(--leise); }
   #reserve-ist { font-weight: 600; margin-bottom: 8px; }
   label.merken { font-size: .85em; color: var(--leise); display: inline-flex; gap: 4px; align-items: center; }
-  #status { color: var(--leise); margin-bottom: 14px; font-size: .9em; }
+  #status { color: var(--leise); font-size: .9em; }
   /* Spalten statt Raster: die Karten stehen in jeder Spalte mit gleichem Abstand untereinander, auch wenn sie verschieden hoch sind */
   #gruppen { columns: 460px; column-gap: 14px; }
-  section { background: var(--karte); border-radius: 10px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(0,0,0,.08); break-inside: avoid; margin-bottom: 5px; }
-  h2 { font-size: 1.05em; margin: 2px 0 6px; text-transform: capitalize; display: flex; justify-content: space-between; }
-  h2 small { font-weight: normal; color: var(--leise); text-transform: none; }
+  section { --px: 14px; --py: 10px; background: var(--karte); border-radius: 10px; padding: var(--py) var(--px); box-shadow: 0 1px 2px rgba(0,0,0,.08); break-inside: avoid; margin-bottom: 5px; }
+  /* Kartentitel (Geraet) als kraeftiger Balken ueber die ganze Kartenbreite */
+  h2 { font-size: 1.05em; margin: calc(-1 * var(--py)) calc(-1 * var(--px)) 4px; padding: 9px var(--px); border-radius: 10px 10px 0 0; background: var(--kopf); color: var(--kopf-text); text-transform: capitalize; display: flex; justify-content: space-between; align-items: baseline; }
+  h2 small { font-weight: normal; color: var(--kopf-leise); text-transform: none; }
   table { width: 100%; border-collapse: collapse; }
   td { padding: 5px 4px; border-top: 1px solid var(--linie); vertical-align: top; font-size: .93em; }
   td.name { color: var(--leise); width: 52%; overflow-wrap: break-word; }
   td.wert { font-weight: 600; word-break: break-word; }
   td.wert pre { margin: 0; font-weight: normal; font-size: .85em; white-space: pre-wrap; max-height: 12em; overflow: auto; }
   td.alter { color: var(--leise); font-size: .8em; text-align: right; white-space: nowrap; width: 1%; }
-  /* Titelzeile einer Untergruppe (diagnose/..., stoerung_...): klein und leise, die Linie darunter kommt von der ersten Zeile der Gruppe */
-  tr.ug td { border-top: 0; padding: 12px 4px 2px; font-size: .72em; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--leise); }
-  tr.ug:first-child td { padding-top: 2px; }
+  tbody tr:first-child td { border-top: 0; }
+  /* Titelzeile einer Untergruppe (diagnose/..., stoerung_...): heller Balken, darunter keine Linie */
+  tr.ug td { border-top: 0; padding: 12px 0 0; }
+  tr.ug:first-child td { padding-top: 6px; }
+  tr.ug span { display: block; background: var(--gruppe); color: var(--text); padding: 5px 8px; border-radius: 5px; font-size: .78em; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  tr.ug + tr td { border-top: 0; }
   tr.neu td.wert { color: var(--ok); }
   tr.alt td.alter { color: var(--alt); }
-  @media (max-width: 600px) { body { padding: 8px; } section { padding: 8px 10px; } }
+  @media (max-width: 600px) { body { padding: 8px; } section { --px: 10px; --py: 8px; } }
 </style>
 </head>
 <body>
 <h1>HausBroker – MQTT live</h1>
+<div id="verbindung">
+  <strong>Verbindung</strong>
+  <form id="login">
+    <input id="user" placeholder="Benutzer" value="stefan" autocomplete="username" size="10">
+    <input id="pass" type="password" placeholder="Passwort" autocomplete="current-password" size="12">
+    <input id="filter" value="haus/#" size="10" title="Abonniertes Topic (Wildcard # erlaubt)">
+    <button>Verbinden</button>
+    <label class="merken"><input type="checkbox" id="merken"> Passwort merken</label>
+  </form>
+  <div id="status">Nicht verbunden</div>
+</div>
 <div id="vorrang">
   <strong>Vorrang PV-Strom</strong>
   <div class="schalter">
     <button id="vorrang-boiler" type="button" disabled>Boiler zuerst</button>
     <button id="vorrang-auto" type="button" disabled>Auto zuerst</button>
   </div>
-  <small id="vorrang-hinweis">Zum Umschalten unten anmelden (Passwort merken: dann geht es ab dem naechsten Mal sofort).</small>
+  <small id="vorrang-hinweis">Zum Umschalten oben anmelden (Passwort merken: dann geht es ab dem naechsten Mal sofort).</small>
 </div>
 <div id="reserve">
   <strong>Reserveleistung Wallbox</strong>
@@ -74,16 +90,8 @@
     <button id="reserve-setzen" type="button" disabled>Setzen</button>
     <button id="reserve-poti" type="button" disabled>Zurück auf Poti</button>
   </div>
-  <small id="reserve-hinweis">Zum Setzen unten anmelden. Gilt ab dem nächsten Regelzyklus der Wallbox (höchstens 1 min).</small>
+  <small id="reserve-hinweis">Zum Setzen oben anmelden. Gilt ab dem nächsten Regelzyklus der Wallbox (höchstens 1 min).</small>
 </div>
-<form id="login">
-  <input id="user" placeholder="Benutzer" value="stefan" autocomplete="username" size="10">
-  <input id="pass" type="password" placeholder="Passwort" autocomplete="current-password" size="12">
-  <input id="filter" value="haus/#" size="10" title="Abonniertes Topic (Wildcard # erlaubt)">
-  <button>Verbinden</button>
-  <label class="merken"><input type="checkbox" id="merken"> Passwort merken</label>
-</form>
-<div id="status">Nicht verbunden</div>
 <div id="gruppen"></div>
 
 <script src="https://unpkg.com/mqtt@5.3.5/dist/mqtt.min.js"></script>
@@ -93,7 +101,7 @@
 // Sie baut die Anzeige aus allem, was unter dem Filter
 // ankommt: eine Karte pro Gruppe (die Ebene nach dem festen Teil des Filters,
 // z. B. haus/pv/... -> Gruppe "pv"), darin alle Topics mit Wert und Alter.
-// Innerhalb der Karte stehen zusammengehoerende Topics unter einer kleinen Titelzeile
+// Innerhalb der Karte stehen zusammengehoerende Topics unter einem hellen Balken als Titel
 // (diagnose/..., stoerung_..., kessel_...), siehe untergruppe() und karteOrdnen().
 
 const el = id => document.getElementById(id);
@@ -222,8 +230,8 @@ function karteOrdnen(g) {
     if (u !== null && u !== letzte) {
       const tr = document.createElement('tr');
       tr.className = 'ug';
-      tr.innerHTML = '<td colspan="3"></td>';
-      tr.cells[0].textContent = u;
+      tr.innerHTML = '<td colspan="3"><span></span></td>';
+      tr.querySelector('span').textContent = u;
       g.tbody.appendChild(tr);
     }
     letzte = u;
