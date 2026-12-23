@@ -54,6 +54,15 @@ if [ ! -f "$LENV" ]; then
 else
   benutzer_anlegen logger "$(sed -n 's/^MQTT_PASS=//p' "$LENV")"
 fi
+# Diagnose (Zustand von Pi und Broker -> haus/pi/..., haus/broker/...): eigener Benutzer "diagnose" mit Zufallspasswort
+DENV=/etc/hausbroker/diagnose.env
+if [ ! -f "$DENV" ]; then
+  DIAGNOSE_PW="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+  sed "s/^MQTT_PASS=.*/MQTT_PASS=$DIAGNOSE_PW/" "$REPO/diagnose/diagnose.env.example" > "$DENV"
+  benutzer_anlegen diagnose "$DIAGNOSE_PW"
+else
+  benutzer_anlegen diagnose "$(sed -n 's/^MQTT_PASS=//p' "$DENV")"
+fi
 # Tibber-Poller (ID.3 -> haus/auto/...): eigener Benutzer "tibber" (nur haus/auto/# schreiben) mit Zufallspasswort.
 # Die tibber.env legt man von Hand an (README); hier wird nur das MQTT-Passwort nachgetragen.
 TENV=/etc/hausbroker/tibber.env
@@ -120,6 +129,15 @@ if [ -n "$LOG_MOUNT" ] && ! mountpoint -q "$LOG_MOUNT"; then
   echo "Hinweis: $LOG_MOUNT ist nicht eingehaengt - der Logger puffert nur im Speicher. USB-Stick einrichten: README, Abschnitt Logger."
 fi
 
+echo "== Diagnose (Pi und Broker)"
+install -d /opt/hausbroker/diagnose
+install -m 755 "$REPO/diagnose/hausbroker_diagnose.py" /opt/hausbroker/diagnose/
+chown root:hausbroker "$DENV"; chmod 640 "$DENV"
+install -m 644 "$REPO/systemd/hausbroker-diagnose.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable hausbroker-diagnose
+systemctl restart hausbroker-diagnose
+
 echo "== Monatsbericht (Mail am 1. des Monats)"
 MENV=/etc/hausbroker/monatsbericht.env
 install -d /opt/hausbroker/monatsbericht
@@ -143,7 +161,7 @@ systemctl restart hausbroker-web
 
 echo
 echo "Fertig. Pruefen:"
-echo "  systemctl status mosquitto hausbroker-bridge hausbroker-logger hausbroker-web"
+echo "  systemctl status mosquitto hausbroker-bridge hausbroker-logger hausbroker-diagnose hausbroker-web"
 echo "  systemctl list-timers hausbroker-tibber.timer hausbroker-monatsbericht.timer"
 echo "  Browser: http://hausbroker.local:8080/"
 echo "  journalctl -u hausbroker-bridge -f"

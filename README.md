@@ -57,6 +57,10 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/heizung/asche/json` | ja | ganze Prognose vom Cloudflare Worker (JSON) | Bridge |
 | `haus/bridge/online` | ja | `1` / `0` (Last Will) | Bridge |
 | `haus/bridge/ereignisse_offen` | ja | Anzahl Pumpwerk-Ereignisse, die noch nicht an den Worker gesendet sind (`0` = alles gesendet) | Bridge |
+| `haus/bridge/diagnose/worker_ok` `…/worker_fehler_folge` | ja | `1` / `0`: letzter Abruf beim Cloudflare Worker gelungen; gescheiterte Abrufe in Folge. Bei jedem Abruf neu (alle 5 min) – wird der Wert älter, steht die Bridge | Bridge |
+| `haus/pi/online` | ja | `1` / `0` (Last Will) | Diagnose-Dienst |
+| `haus/pi/diagnose/…` | ja | **Zustand des Raspberry Pi**, einmal pro Minute: `laufzeit_s`, `cpu_temp_c`, `last_1min`, `ram_frei_mb`, `sd_frei_prozent`, `stick_frei_prozent`, `unterspannung` (siehe «Diagnose von Pi und Broker») | Diagnose-Dienst |
+| `haus/broker/diagnose/…` | ja | **Zustand des Brokers**, einmal pro Minute aus der Statistik von Mosquitto (`$SYS/…`): `laufzeit_s`, `clients_verbunden`, `clients_hoechstwert`, `nachrichten_verworfen` | Diagnose-Dienst |
 | `haus/heizung/online` | ja | `1` / `0` (Last Will) | Austragungssteuerung |
 | `haus/heizung/kessel_oben_c` `…/kessel_mitte_c` `…/temp_vor_bunker_c` `…/kessel_min_c` `…/kessel_max_c` `…/abgas_c` | ja | Temperatur in °C, eine Nachkommastelle, alle 5 s (Lesezyklus der Sensoren); Min/Max seit letztem Reset | Austragungssteuerung |
 | `haus/heizung/fuellstand_prozent` | ja | Schnitzel-Füllstand Tagesbunker in %, eine Nachkommastelle, alle 5 s | Austragungssteuerung |
@@ -208,6 +212,38 @@ Dashboard liest sie von da. ThingSpeak läuft unabhängig davon unverändert wei
      fehlt das Secret `PUMPWERK_TOKEN` im Worker, bei HTTP 401 stimmen die Passwörter nicht überein.
 - **Ohne Token ist die Weitergabe aus** (die Bridge macht dann nur, was sie vorher auch tat).
 
+### Diagnose von Pi und Broker
+
+Die Arduinos melden ihre Netz-Diagnose selbst (`haus/<gerät>/diagnose/…`). Dort sieht man aber nur ihre Seite: «ich habe die
+Verbindung verloren». Ob der Broker neu gestartet hat oder der Pi am Anschlag war, zeigt der Dienst `hausbroker-diagnose`
+(`diagnose/hausbroker_diagnose.py`). Er läuft getrennt von der Bridge, damit er auch meldet, wenn die Bridge steht, und sendet
+einmal pro Minute (`DIAGNOSE_INTERVALL_S` in `/etc/hausbroker/diagnose.env`). Auf der Webseite erscheinen dafür von selbst die
+Karten `pi` und `broker`.
+
+| Topic | Bedeutung | Auffällig, wenn |
+|---|---|---|
+| `haus/pi/online` | `1` = Dienst läuft, `0` = weg (Last Will) | `0` |
+| `haus/pi/diagnose/laufzeit_s` | Sekunden seit dem Start des Pi | der Wert klein ist, ohne dass du neu gestartet hast (Stromausfall, Absturz) |
+| `haus/pi/diagnose/cpu_temp_c` | CPU-Temperatur in °C | über rund 75 °C (ab 80 °C drosselt der Pi) |
+| `haus/pi/diagnose/last_1min` | Systemlast der letzten Minute (1.00 = ein Kern voll, der Pi 3 hat vier) | dauernd über 2 |
+| `haus/pi/diagnose/ram_frei_mb` | verfügbarer Arbeitsspeicher in MB | unter rund 100 MB |
+| `haus/pi/diagnose/sd_frei_prozent` | freier Platz auf der SD-Karte in % | unter 10 % |
+| `haus/pi/diagnose/stick_frei_prozent` | freier Platz auf dem USB-Stick des Loggers in % (`DIAGNOSE_STICK`) | `-1` = Stick nicht eingehängt (der Logger puffert dann nur im Speicher) |
+| `haus/pi/diagnose/unterspannung` | Meldung der Pi-Firmware: `0` = nie, `1` = seit dem Start schon aufgetreten, `2` = jetzt gerade | nicht `0`: Netzteil oder Kabel zu schwach – eine häufige Ursache für unerklärliche Aussetzer |
+| `haus/broker/diagnose/laufzeit_s` | Sekunden seit dem Start von Mosquitto | der Wert fällt: der Broker hat neu gestartet (dann zählt bei allen Arduinos `mqtt_verbindungen` hoch) |
+| `haus/broker/diagnose/clients_verbunden` | jetzt verbundene Clients | weniger als sonst (fünf Arduinos, Bridge, Logger, Diagnose, dazu offene Webseiten) |
+| `haus/broker/diagnose/clients_hoechstwert` | meiste gleichzeitig verbundene Clients seit dem Start | – |
+| `haus/broker/diagnose/nachrichten_verworfen` | Nachrichten, die der Broker nicht zustellen konnte | der Wert steigt |
+| `haus/bridge/diagnose/worker_ok` | `1` = letzter Abruf der Bridge beim Cloudflare Worker gelungen | `0`, oder der Wert ist älter als rund 6 min (die Bridge ruft nicht mehr ab) |
+| `haus/bridge/diagnose/worker_fehler_folge` | gescheiterte Abrufe in Folge | grösser als 0 über längere Zeit (Internet oder Worker gestört) |
+
+- **Lässt sich ein Wert nicht lesen**, wird er nicht gesendet; der alte bleibt stehen und wird auf der Webseite alt.
+- **Rechte:** eigener MQTT-Benutzer `diagnose` (schreibt `haus/pi/#` und `haus/broker/#`, liest `$SYS/#`), Passwort erzeugt
+  `setup.sh` selbst.
+- **Wer wann verbunden oder getrennt wurde**, steht nicht in MQTT, sondern im Log des Brokers: `journalctl -u mosquitto`.
+- **Logger:** Die Werte liegen unter `haus/#` und landen damit auch in der SQLite-Datenbank; so lässt sich nach einem Aussetzer
+  nachsehen, wie es dem Pi zu der Zeit ging.
+
 ## Einrichtung
 
 ### 1. SD-Karte vorbereiten
@@ -247,7 +283,7 @@ im Dashboard, und `PUMPWERK_URL` = Pfad `/pumpwerk`).
 ### 3. Prüfen
 
 ```bash
-systemctl status mosquitto hausbroker-bridge
+systemctl status mosquitto hausbroker-bridge hausbroker-diagnose
 journalctl -u hausbroker-bridge -f      # alle 5 min: "Asche: 87 %, voll in 2 Tagen ..."
 mosquitto_sub -h localhost -u stefan -P <passwort> -t 'haus/#' -v
 ```

@@ -1,0 +1,15 @@
+[Unit]
+Description=HausBroker-Diagnose (Zustand von Pi und Broker -> MQTT)
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hausbroker
+EnvironmentFile=/etc/hausbroker/diagnose.env
+ExecStart=/usr/bin/python3 /opt/hausbroker/diagnose/hausbroker_diagnose.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

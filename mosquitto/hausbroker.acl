@@ -9,6 +9,13 @@ topic readwrite haus/#
 user logger
 topic read haus/#
 
+# Diagnose (Raspberry Pi): schreibt den Zustand des Pi (haus/pi/#) und gibt die Statistik des Brokers
+# ($SYS/#, nur lesen) unter haus/broker/# weiter
+user diagnose
+topic write haus/pi/#
+topic write haus/broker/#
+topic read $SYS/#
+
 # Austragungssteuerung (Arduino Mega Heizung)
 user heizung
 topic read haus/heizung/asche

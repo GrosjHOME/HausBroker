@@ -12,6 +12,9 @@ PoC: Asche-Prognose der Holzschnitzelheizung
            z. B. "87;2", nach einer Leerung "0;999", ohne gueltige Prognose "-1;-1"
   Topic:   haus/heizung/asche/json  (retained)  die ganze Prognose fuer Menschen und spaetere Dienste
   Topic:   haus/bridge/online  (retained)  "1" = Bridge laeuft, "0" = weg (Last Will)
+  Topic:   haus/bridge/diagnose/worker_ok  (retained)  "1" = letzter Abruf beim Worker gelungen, "0" = gescheitert;
+             wird bei jedem Abruf neu gesendet (alle INTERVALL_S) - bleibt der Wert alt, steht die Bridge
+  Topic:   haus/bridge/diagnose/worker_fehler_folge  (retained)  gescheiterte Abrufe in Folge (0 = alles gut)
 
 Pumpwerk-Ereignisse: Der Pumpwerk-Logger meldet jedes Ein-/Ausschalten als JSON an
   haus/pumpwerk/ereignis (nicht retained), z. B. {"typ":"start","t":1731000000,"pause_s":123.456}.
@@ -64,6 +67,8 @@ TOPIC_ASCHE_JSON = "haus/heizung/asche/json"
 TOPIC_ONLINE = "haus/bridge/online"
 TOPIC_PUMPWERK_EREIGNIS = "haus/pumpwerk/ereignis"
 TOPIC_EREIGNISSE_OFFEN = "haus/bridge/ereignisse_offen"
+TOPIC_WORKER_OK = "haus/bridge/diagnose/worker_ok"
+TOPIC_WORKER_FEHLER = "haus/bridge/diagnose/worker_fehler_folge"
 TOPIC_RESERVE_SOLL = "haus/wallbox/reserve_soll"
 TOPIC_RESERVE_IST_W = "haus/wallbox/reserve_leistung_w"
 TOPIC_RESERVE_QUELLE = "haus/wallbox/reserve_quelle"
@@ -524,15 +529,21 @@ def main():
                          args=(reserve, stopp, int(env("RESERVE_INTERVALL_S", "10")))).start()
         log.info("Wallbox-Reserve per App eingeschaltet (%s)", wallbox_url)
 
+    worker_fehler = 0   # gescheiterte Abrufe in Folge (Diagnose)
     while not stopp.is_set():
         try:
             daten = hole_json(url)
             nutzlast, text = asche_nutzlast(daten, datetime.now(timezone.utc), max_alter)
             client.publish(TOPIC_ASCHE_JSON, json.dumps(daten.get("prognose")), qos=1, retain=True)
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
+            worker_fehler = 0
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError, AttributeError) as e:
             # Internet weg oder Worker gestoert: Steuerung merkt das am Alter (kein neuer Wert)
             log.warning("Worker nicht erreichbar: %s", e)
             nutzlast, text = None, None
+            worker_fehler = min(worker_fehler + 1, 9999)
+        # Diagnose: bei jedem Abruf neu, damit man am Alter des Werts sieht, dass die Bridge noch abruft
+        client.publish(TOPIC_WORKER_OK, "1" if worker_fehler == 0 else "0", qos=1, retain=True)
+        client.publish(TOPIC_WORKER_FEHLER, str(worker_fehler), qos=1, retain=True)
         if nutzlast is not None:
             client.publish(TOPIC_ASCHE, nutzlast, qos=1, retain=True)
             log.info("Asche: %s -> %s", text, nutzlast)
