@@ -16,6 +16,10 @@ Raspberry Pi (alle DIAGNOSE_INTERVALL_S Sekunden, retained):
                                         (nur mit DIAGNOSE_STICK)
   haus/pi/diagnose/unterspannung        Meldung der Pi-Firmware: 0 = nie, 1 = seit dem Start schon aufgetreten,
                                         2 = jetzt gerade (schwaches Netzteil oder Kabel); nur auf dem Raspberry Pi
+  haus/pi/diagnose/gedrosselt           0 = nie, 1 = seit dem Start schon, 2 = jetzt gerade: der Pi rechnet langsamer,
+                                        weil die Spannung zu tief oder die CPU zu heiss ist
+                                        Beide Werte kommen von "vcgencmd get_throttled" (der Dienst braucht dafuer die
+                                        Gruppe video, siehe systemd-Datei); ohne vcgencmd aus einer Systemdatei.
 
 Broker (aus der Statistik von Mosquitto unter $SYS/..., im selben Takt weitergegeben, retained):
   haus/broker/diagnose/laufzeit_s             Sekunden seit dem Start des Brokers - faellt der Wert, hat er neu gestartet
@@ -35,6 +39,7 @@ import logging
 import os
 import re
 import signal
+import subprocess
 import sys
 import threading
 
@@ -54,8 +59,11 @@ DATEI_UPTIME = "/proc/uptime"
 DATEI_LAST = "/proc/loadavg"
 DATEI_RAM = "/proc/meminfo"
 DATEI_TEMP = "/sys/class/thermal/thermal_zone0/temp"
-# Raspberry-Pi-Firmware: Bit 0 = Unterspannung jetzt, Bit 16 = seit dem Start aufgetreten (wie vcgencmd get_throttled)
+# Raspberry-Pi-Firmware, Antwort hexadezimal: Bit 0 = Unterspannung jetzt, Bit 16 = seit dem Start aufgetreten;
+# Bit 1/2/3 = Takt begrenzt / gedrosselt / Temperaturgrenze jetzt, Bit 17/18/19 = dasselbe seit dem Start.
+# Die Datei gibt es nicht auf jedem System (auf dem HausBroker-Pi fehlt sie), darum zuerst vcgencmd.
 DATEI_DROSSEL = "/sys/devices/platform/soc/soc:firmware/get_throttled"
+VCGENCMD = ("vcgencmd", "get_throttled")   # Antwort: "throttled=0x50005"
 
 log = logging.getLogger("hausbroker-diagnose")
 
@@ -104,15 +112,43 @@ def ram_frei_mb(text):
     return str(int(m.group(1)) // 1024) if m else None
 
 
-def unterspannung(text):
-    """get_throttled (hexadezimal, mit oder ohne 0x): 2 = jetzt, 1 = seit dem Start aufgetreten, 0 = nie."""
+def drossel_wert(text):
+    """get_throttled als Zahl: "throttled=0x50005", "0x50005" oder "50005" (hexadezimal); None bei Unsinn."""
     try:
-        wert = int(text.strip(), 16)
+        return int(text.strip().split("=")[-1], 16)
     except (AttributeError, ValueError):
+        return None
+
+
+def unterspannung(text):
+    """2 = Unterspannung jetzt, 1 = seit dem Start aufgetreten, 0 = nie."""
+    wert = drossel_wert(text)
+    if wert is None:
         return None
     if wert & 0x1:
         return "2"
     return "1" if wert & 0x10000 else "0"
+
+
+def gedrosselt(text):
+    """2 = der Pi ist jetzt gebremst (Takt begrenzt, gedrosselt oder Temperaturgrenze), 1 = seit dem Start schon, 0 = nie."""
+    wert = drossel_wert(text)
+    if wert is None:
+        return None
+    if wert & 0xE:
+        return "2"
+    return "1" if wert & 0xE0000 else "0"
+
+
+def lies_drossel(lies_datei=lies, starte=subprocess.run):
+    """Antwort der Firmware als Text: zuerst vcgencmd, sonst die Systemdatei; None, wenn beides nicht geht."""
+    try:
+        r = starte(VCGENCMD, capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and drossel_wert(r.stdout) is not None:
+            return r.stdout
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return lies_datei(DATEI_DROSSEL)
 
 
 def frei_prozent(pfad, statvfs=None):
@@ -143,15 +179,18 @@ def broker_wert(name, nutzlast):
     return m.group(1) if m else None
 
 
-def pi_werte(stick=None, lies_datei=lies):
-    """Alle lesbaren Werte des Pi als {name: text}."""
+def pi_werte(stick=None, lies_datei=lies, drossel=None):
+    """Alle lesbaren Werte des Pi als {name: text}. drossel = Antwort von get_throttled (None = selbst lesen)."""
+    if drossel is None:
+        drossel = lies_drossel(lies_datei)
     werte = {
         "laufzeit_s": laufzeit_s(lies_datei(DATEI_UPTIME)),
         "cpu_temp_c": cpu_temp_c(lies_datei(DATEI_TEMP)),
         "last_1min": last_1min(lies_datei(DATEI_LAST)),
         "ram_frei_mb": ram_frei_mb(lies_datei(DATEI_RAM)),
         "sd_frei_prozent": frei_prozent("/"),
-        "unterspannung": unterspannung(lies_datei(DATEI_DROSSEL)),
+        "unterspannung": unterspannung(drossel),
+        "gedrosselt": gedrosselt(drossel),
     }
     if stick:
         werte["stick_frei_prozent"] = stick_frei_prozent(stick)

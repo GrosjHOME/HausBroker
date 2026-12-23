@@ -59,7 +59,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/bridge/ereignisse_offen` | ja | Anzahl Pumpwerk-Ereignisse, die noch nicht an den Worker gesendet sind (`0` = alles gesendet) | Bridge |
 | `haus/bridge/diagnose/worker_ok` `…/worker_fehler_folge` | ja | `1` / `0`: letzter Abruf beim Cloudflare Worker gelungen; gescheiterte Abrufe in Folge. Bei jedem Abruf neu (alle 5 min) – wird der Wert älter, steht die Bridge | Bridge |
 | `haus/pi/online` | ja | `1` / `0` (Last Will) | Diagnose-Dienst |
-| `haus/pi/diagnose/…` | ja | **Zustand des Raspberry Pi**, einmal pro Minute: `laufzeit_s`, `cpu_temp_c`, `last_1min`, `ram_frei_mb`, `sd_frei_prozent`, `stick_frei_prozent`, `unterspannung` (siehe «Diagnose von Pi und Broker») | Diagnose-Dienst |
+| `haus/pi/diagnose/…` | ja | **Zustand des Raspberry Pi**, einmal pro Minute: `laufzeit_s`, `cpu_temp_c`, `last_1min`, `ram_frei_mb`, `sd_frei_prozent`, `stick_frei_prozent`, `unterspannung`, `gedrosselt` (siehe «Diagnose von Pi und Broker») | Diagnose-Dienst |
 | `haus/broker/diagnose/…` | ja | **Zustand des Brokers**, einmal pro Minute aus der Statistik von Mosquitto (`$SYS/…`): `laufzeit_s`, `clients_verbunden`, `clients_hoechstwert`, `nachrichten_verworfen` | Diagnose-Dienst |
 | `haus/heizung/online` | ja | `1` / `0` (Last Will) | Austragungssteuerung |
 | `haus/heizung/kessel_oben_c` `…/kessel_mitte_c` `…/temp_vor_bunker_c` `…/kessel_min_c` `…/kessel_max_c` `…/abgas_c` | ja | Temperatur in °C, eine Nachkommastelle, alle 5 s (Lesezyklus der Sensoren); Min/Max seit letztem Reset | Austragungssteuerung |
@@ -230,6 +230,7 @@ Karten `pi` und `broker`.
 | `haus/pi/diagnose/sd_frei_prozent` | freier Platz auf der SD-Karte in % | unter 10 % |
 | `haus/pi/diagnose/stick_frei_prozent` | freier Platz auf dem USB-Stick des Loggers in % (`DIAGNOSE_STICK`) | `-1` = Stick nicht eingehängt (der Logger puffert dann nur im Speicher) |
 | `haus/pi/diagnose/unterspannung` | Meldung der Pi-Firmware: `0` = nie, `1` = seit dem Start schon aufgetreten, `2` = jetzt gerade | nicht `0`: Netzteil oder Kabel zu schwach – eine häufige Ursache für unerklärliche Aussetzer |
+| `haus/pi/diagnose/gedrosselt` | `0` = nie, `1` = seit dem Start schon, `2` = jetzt gerade: der Pi rechnet langsamer, weil die Spannung zu tief oder die CPU zu heiss ist | nicht `0` |
 | `haus/broker/diagnose/laufzeit_s` | Sekunden seit dem Start von Mosquitto | der Wert fällt: der Broker hat neu gestartet (dann zählt bei allen Arduinos `mqtt_verbindungen` hoch) |
 | `haus/broker/diagnose/clients_verbunden` | jetzt verbundene Clients | weniger als sonst (fünf Arduinos, Bridge, Logger, Diagnose, dazu offene Webseiten) |
 | `haus/broker/diagnose/clients_hoechstwert` | meiste gleichzeitig verbundene Clients seit dem Start | – |
@@ -238,6 +239,9 @@ Karten `pi` und `broker`.
 | `haus/bridge/diagnose/worker_fehler_folge` | gescheiterte Abrufe in Folge | grösser als 0 über längere Zeit (Internet oder Worker gestört) |
 
 - **Lässt sich ein Wert nicht lesen**, wird er nicht gesendet; der alte bleibt stehen und wird auf der Webseite alt.
+- **`unterspannung` und `gedrosselt`** kommen von `vcgencmd get_throttled` (der Dienst läuft dafür zusätzlich in der Gruppe
+  `video`). Von Hand: `vcgencmd get_throttled` – `throttled=0x0` ist der gute Fall, `0x50005` heisst Unterspannung und
+  Drosselung jetzt und seit dem Start. Abhilfe: ein Netzteil mit 5,1 V / 2,5 A und ein kurzes, dickes Kabel.
 - **Rechte:** eigener MQTT-Benutzer `diagnose` (schreibt `haus/pi/#` und `haus/broker/#`, liest `$SYS/#`), Passwort erzeugt
   `setup.sh` selbst.
 - **Wer wann verbunden oder getrennt wurde**, steht nicht in MQTT, sondern im Log des Brokers: `journalctl -u mosquitto`.

@@ -44,8 +44,31 @@ class Systemwerte(unittest.TestCase):
         self.assertEqual(hd.unterspannung("50000"), "1")      # Bit 16 (und 18): seit dem Start aufgetreten
         self.assertEqual(hd.unterspannung("0x50005"), "2")    # Bit 0: jetzt gerade
         self.assertEqual(hd.unterspannung("20000"), "0")      # nur Takt gedrosselt, keine Unterspannung
+        self.assertEqual(hd.unterspannung("throttled=0x50005\n"), "2")   # Antwort von vcgencmd
+        self.assertEqual(hd.unterspannung("throttled=0x0\n"), "0")
         self.assertIsNone(hd.unterspannung(None))
         self.assertIsNone(hd.unterspannung("xyz"))
+
+    def test_gedrosselt(self):
+        self.assertEqual(hd.gedrosselt("throttled=0x50005"), "2")   # Bit 2: jetzt gedrosselt
+        self.assertEqual(hd.gedrosselt("0x50000"), "1")             # Bit 18: seit dem Start schon
+        self.assertEqual(hd.gedrosselt("0x10001"), "0")             # nur Unterspannung, nicht gebremst
+        self.assertEqual(hd.gedrosselt("0x8"), "2")                 # Temperaturgrenze jetzt
+        self.assertEqual(hd.gedrosselt("0"), "0")
+        self.assertIsNone(hd.gedrosselt(None))
+
+    def test_lies_drossel(self):
+        def antwort(code, text):
+            return lambda *_a, **_k: types.SimpleNamespace(returncode=code, stdout=text)
+
+        def fehlt(*_a, **_k):
+            raise FileNotFoundError("vcgencmd")
+        datei = {hd.DATEI_DROSSEL: "50000\n"}.get
+        self.assertEqual(hd.lies_drossel(datei, antwort(0, "throttled=0x50005\n")), "throttled=0x50005\n")
+        self.assertEqual(hd.lies_drossel(datei, fehlt), "50000\n")                     # kein vcgencmd: Systemdatei
+        self.assertEqual(hd.lies_drossel(datei, antwort(1, "")), "50000\n")            # vcgencmd scheitert (keine Rechte)
+        self.assertEqual(hd.lies_drossel(datei, antwort(0, "VCHI initialization failed")), "50000\n")
+        self.assertIsNone(hd.lies_drossel({}.get, fehlt))                              # beides fehlt: Wert wird nicht gesendet
 
     def test_frei_prozent(self):
         self.assertEqual(hd.frei_prozent("/", fs(1000, 250)), "25")
@@ -63,12 +86,15 @@ class Systemwerte(unittest.TestCase):
 
     def test_pi_werte_laesst_unlesbares_weg(self):
         dateien = {hd.DATEI_UPTIME: "100.5 1.0", hd.DATEI_LAST: "0.10 0 0", hd.DATEI_RAM: "MemAvailable: 2048 kB\n"}
-        w = hd.pi_werte(lies_datei=dateien.get)
+        w = hd.pi_werte(lies_datei=dateien.get, drossel="")   # kein Raspberry Pi: keine Antwort der Firmware
         self.assertEqual(w["laufzeit_s"], "100")
         self.assertEqual(w["last_1min"], "0.10")
         self.assertEqual(w["ram_frei_mb"], "2")
         self.assertNotIn("cpu_temp_c", w)          # Datei fehlt (kein Raspberry Pi): Wert wird nicht gesendet
         self.assertNotIn("unterspannung", w)
+        self.assertNotIn("gedrosselt", w)
+        w = hd.pi_werte(lies_datei=dateien.get, drossel="throttled=0x50005")
+        self.assertEqual((w["unterspannung"], w["gedrosselt"]), ("2", "2"))
         self.assertNotIn("stick_frei_prozent", w)  # ohne DIAGNOSE_STICK
         for v in w.values():
             self.assertIsInstance(v, str)

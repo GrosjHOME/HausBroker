@@ -6,6 +6,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=hausbroker
+# Gruppe video: "vcgencmd get_throttled" (Unterspannung, Drosselung) braucht Zugriff auf /dev/vcio
+SupplementaryGroups=video
 EnvironmentFile=/etc/hausbroker/diagnose.env
 ExecStart=/usr/bin/python3 /opt/hausbroker/diagnose/hausbroker_diagnose.py
 Restart=always
