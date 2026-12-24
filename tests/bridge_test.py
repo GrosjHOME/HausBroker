@@ -235,5 +235,148 @@ class IstTest(unittest.TestCase):
         self.assertEqual(a.ist, {})
 
 
+class VorrangWelt:
+    """Gespielter Worker (nur der Teil "vorrang") und Broker."""
+
+    def __init__(self, soll="boiler", rev=0):
+        self.worker = {"soll": soll, "rev": rev}
+        self.posts = []
+        self.publiziert = []
+        self.post_status = 200
+        self.jetzt = 1000.0
+
+    def antwort(self):
+        return {"soll": "poti", "rev": 0, "vorrang": dict(self.worker)}
+
+    def sende(self, body):
+        self.posts.append(body)
+        if self.post_status != 200:
+            return self.post_status, {}
+        if "vorrang" in body and body["vorrang"] != self.worker["soll"]:
+            self.worker = {"soll": body["vorrang"], "rev": self.worker["rev"] + 1}
+        return 200, self.antwort()
+
+    def abgleich(self):
+        return hb.VorrangAbgleich(self.sende, self.publiziert.append, jetzt=lambda: self.jetzt)
+
+
+class VorrangTest(unittest.TestCase):
+    def test_normalisieren(self):
+        n = hb.vorrang_normalisieren
+        self.assertEqual(n(b"auto"), "auto")
+        self.assertEqual(n(" auto\n"), "auto")
+        self.assertEqual(n(b"boiler"), "boiler")
+        self.assertEqual(n(b""), "boiler")          # geloeschte retained Nachricht
+        self.assertEqual(n(b"Auto"), "boiler")      # wie die Arduinos: nur genau "auto"
+        self.assertEqual(n(b"\xff"), "boiler")
+
+    def test_alter_worker_ohne_vorrang_tut_nichts(self):
+        w = VorrangWelt()
+        a = w.abgleich()
+        self.assertFalse(a.abgleich({"soll": "poti", "rev": 3}))
+        self.assertFalse(a.abgleich({"soll": "poti", "rev": 3, "vorrang": {"soll": "unsinn", "rev": 1}}))
+        self.assertFalse(a.abgleich(None))
+        self.assertEqual((w.posts, w.publiziert), ([], []))
+
+    def test_start_topic_fehlt_und_worker_boiler_setzt_nichts(self):
+        w = VorrangWelt("boiler", 4)
+        a = w.abgleich()
+        self.assertTrue(a.abgleich(w.antwort()))
+        self.assertEqual((w.posts, w.publiziert), ([], []))
+
+    def test_start_topic_fehlt_und_worker_auto_setzt_auto(self):
+        w = VorrangWelt("auto", 4)
+        a = w.abgleich()
+        a.abgleich(w.antwort())
+        self.assertEqual(w.publiziert, ["auto"])
+        self.assertEqual(w.posts, [])
+
+    def test_start_broker_gewinnt(self):
+        w = VorrangWelt("boiler", 4)
+        a = w.abgleich()
+        a.broker_nachricht(b"auto")
+        a.abgleich(w.antwort())
+        self.assertEqual(w.posts, [{"vorrang": "auto", "vorrangBasisRev": 4}])
+        self.assertEqual(w.publiziert, [])
+        self.assertEqual((a.rev, a.worker_soll), (5, "auto"))
+        a.abgleich(w.antwort())                      # danach Ruhe
+        self.assertEqual(len(w.posts), 1)
+
+    def test_wunsch_aus_der_app_geht_an_den_broker(self):
+        w = VorrangWelt("boiler", 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"boiler")
+        a.abgleich(w.antwort())
+        w.worker = {"soll": "auto", "rev": 2}        # App schaltet um
+        a.abgleich(w.antwort())
+        self.assertEqual(w.publiziert, ["auto"])
+        a.broker_nachricht(b"auto")                  # Echo des Brokers
+        a.abgleich(w.antwort())
+        self.assertEqual((w.publiziert, w.posts), (["auto"], []))
+
+    def test_pi_webseite_geht_an_den_worker(self):
+        w = VorrangWelt("boiler", 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"boiler")
+        a.abgleich(w.antwort())
+        a.broker_nachricht(b"auto")                  # Schalter auf der Pi-Seite
+        a.abgleich(w.antwort())
+        self.assertEqual(w.posts, [{"vorrang": "auto", "vorrangBasisRev": 1}])
+        self.assertEqual(w.worker["soll"], "auto")
+        self.assertEqual(w.publiziert, [])
+
+    def test_gleichzeitig_gewinnt_die_app(self):
+        w = VorrangWelt("boiler", 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"auto")
+        a.abgleich(w.antwort())                      # Broker gewinnt beim Start -> Worker auto, rev 2
+        a.broker_nachricht(b"boiler")                # Pi-Seite stellt zurueck ...
+        w.worker = {"soll": "auto", "rev": 3}        # ... aber die App hat inzwischen neu gesetzt (rev anders)
+        a.abgleich(w.antwort())
+        self.assertEqual(w.publiziert, ["auto"])
+        self.assertEqual(len(w.posts), 1)
+
+    def test_409_und_fehler_aendern_den_stand_nicht(self):
+        w = VorrangWelt("boiler", 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"boiler")
+        a.abgleich(w.antwort())
+        a.broker_nachricht(b"auto")
+        for status in (409, 500):
+            w.post_status = status
+            a.abgleich(w.antwort())
+            self.assertEqual((a.rev, a.worker_soll), (1, "boiler"))
+        w.post_status = 200                          # naechster Versuch klappt
+        a.abgleich(w.antwort())
+        self.assertEqual(a.worker_soll, "auto")
+
+    def test_ist_meldung(self):
+        w = VorrangWelt()
+        a = w.abgleich()
+        self.assertFalse(a.ist_melden())             # noch nichts bekannt
+        a.ist_nachricht(hb.TOPIC_VORRANG_BOILER, b"auto")
+        a.ist_nachricht(hb.TOPIC_VORRANG_WALLBOX, b"unsinn")
+        self.assertTrue(a.ist_melden())
+        self.assertEqual(w.posts[-1], {"vorrangIst": {"boiler": "auto"}})
+        w.jetzt += hb.IST_MIN_ABSTAND_S + 1
+        self.assertFalse(a.ist_melden())             # unveraendert
+        a.ist_nachricht(hb.TOPIC_VORRANG_WALLBOX, b"auto")
+        self.assertFalse(w.jetzt - 1000 < hb.IST_MIN_ABSTAND_S)
+        self.assertTrue(a.ist_melden())
+        self.assertEqual(w.posts[-1], {"vorrangIst": {"boiler": "auto", "wallbox": "auto"}})
+        a.ist_nachricht(hb.TOPIC_VORRANG_WALLBOX, b"boiler")
+        self.assertFalse(a.ist_melden())             # zu frueh nach der letzten Meldung
+        w.jetzt += hb.IST_MIN_ABSTAND_S + 1
+        self.assertTrue(a.ist_melden())
+        w.jetzt += hb.IST_HERZSCHLAG_S + 1
+        self.assertTrue(a.ist_melden())              # Herzschlag
+
+    def test_reserve_abgleich_reicht_die_antwort_weiter(self):
+        w = Welt("poti", 0)
+        a = w.abgleich()
+        a.abgleich()
+        self.assertEqual(a.antwort, {"soll": "poti", "rev": 0})
+
+
 if __name__ == "__main__":
     unittest.main()

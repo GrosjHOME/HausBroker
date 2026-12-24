@@ -148,7 +148,13 @@ Regler nicht gegenseitig aufschaukeln:
 | `auto` | PV − Ist-Leistung der Wallbox (`haus/wallbox/ist_leistung_w`, höchstens 60 s alt) | PV − Reserve |
 
 - **Umschalten:** in der Web-Ansicht (Knöpfe «Boiler zuerst» / «Auto zuerst», Anmeldung als `stefan`),
+  im Dashboard (Tab Wallbox, Kachel «Vorrang PV-Strom», auch von unterwegs),
   oder auf dem Pi: `mosquitto_pub -u stefan -P <Passwort> -r -t haus/prioritaet -m auto`.
+- **Von unterwegs:** Die Bridge gleicht `haus/prioritaet` mit dem Cloudflare Worker ab, im selben Abruf wie die Reserveleistung
+  (Pfad `/wallbox`, Feld `vorrang`; `WALLBOX_URL`, `PUMPWERK_TOKEN`). Ein neuer Wunsch aus dem Dashboard geht an den Broker, eine
+  Änderung in der Web-Ansicht zurück an den Worker; nach einem Neustart der Bridge gilt der Stand im Broker. Die Bridge meldet
+  ausserdem, womit Boiler und Wallbox rechnen (`haus/boiler/prioritaet`, `haus/wallbox/prioritaet`), damit das Dashboard
+  «übernommen» zeigt.
   Beide Steuerungen lesen den Modus beim Verbinden (retained) und bei jeder Änderung; gerechnet wird beim
   nächsten Zyklus (≤ 1 min). In der Übergangszeit kann kurz doppelt oder gar nicht abgezogen werden.
 - **Sicherer Standard:** Fehlt das Topic oder ist es etwas anderes als `auto`, gilt `boiler`. Die Wallbox
