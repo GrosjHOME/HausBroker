@@ -39,6 +39,10 @@ Vorrang Boiler/Auto per App: laeuft im selben Abruf mit (Feld "vorrang" der Antw
   Neustart gewinnt der Broker. Fehlt das Topic, gilt "boiler". Ausserdem meldet sie, womit Boiler und Wallbox rechnen
   (haus/boiler/prioritaet, haus/wallbox/prioritaet). Kennt der Worker den Vorrang noch nicht (alte Version), passiert nichts.
 
+Ladeziel an der Wallbox per App: ebenfalls im selben Abruf (Feld "ladeziel"). Die Bridge haelt haus/wallbox/ladeziel_soll
+  (retained: "aus" oder 30..100 %) gleich mit dem Worker, nach denselben Regeln wie beim Vorrang; fehlt das Topic, gilt "aus".
+  Sie meldet zurueck, womit die Wallbox rechnet (haus/wallbox/ladeziel, haus/wallbox/ladeziel_status).
+
 Die Nutzlast wird bei jedem Abruf neu publiziert (auch unveraendert), damit die Steuerung am
 Eintreffen sieht, dass die Kette Worker -> Bridge -> Broker lebt.
 
@@ -84,6 +88,11 @@ UNBEKANNT = "-1;-1"
 TOPIC_VORRANG = "haus/prioritaet"
 TOPIC_VORRANG_BOILER = "haus/boiler/prioritaet"
 TOPIC_VORRANG_WALLBOX = "haus/wallbox/prioritaet"
+TOPIC_LADEZIEL_SOLL = "haus/wallbox/ladeziel_soll"
+TOPIC_LADEZIEL_IST = "haus/wallbox/ladeziel"
+TOPIC_LADEZIEL_STATUS = "haus/wallbox/ladeziel_status"
+LADEZIEL_MIN, LADEZIEL_MAX = 30, 100   # wie Config::LADEZIEL_MIN_PROZENT / LADEZIEL_MAX_PROZENT an der Wallbox
+LADEZIEL_STATUS = ("aus", "offen", "erreicht", "kein_wert")
 RESERVE_MAX_W = 11000           # wie Config::RESERVE_APP_MAX_W der Wallbox und MAX_W in wallbox.ts
 IST_MIN_ABSTAND_S = 15          # zwischen zwei Meldungen der Wallbox-Ist-Werte an den Worker
 IST_HERZSCHLAG_S = 900          # sonst alle 15 min, damit das Dashboard sieht, dass die Meldung frisch ist
@@ -540,9 +549,136 @@ class VorrangAbgleich:
         return True
 
 
-def reserve_schleife(abgleich, stopp, intervall_s, vorrang=None):
+def ladeziel_normalisieren(roh):
+    """Nutzlast von haus/wallbox/ladeziel_soll (oder Wert des Workers) -> "aus" oder ganze Zahl 30..100 als Text.
+    Wie die Wallbox: alles andere (auch leer, "80.5", ausserhalb des Bereichs) bedeutet "aus"."""
+    if isinstance(roh, bool):
+        return "aus"
+    if isinstance(roh, (bytes, bytearray)):
+        try:
+            roh = roh.decode("utf-8")
+        except UnicodeDecodeError:
+            return "aus"
+    if isinstance(roh, float):
+        if roh != int(roh):
+            return "aus"
+        roh = int(roh)
+    text = str(roh).strip()
+    if not text.isdigit() or len(text) > 3:
+        return "aus"
+    return str(int(text)) if LADEZIEL_MIN <= int(text) <= LADEZIEL_MAX else "aus"
+
+
+def ladeziel_fuer_worker(text):
+    return "aus" if text == "aus" else int(text)
+
+
+class LadezielAbgleich:
+    """Haelt haus/wallbox/ladeziel_soll zwischen Worker (App) und Broker gleich, wie der VorrangAbgleich
+    (die Antwort des Workers kommt vom ReserveAbgleich).
+
+    sende(body)   -> (Status, dict) von POST /wallbox
+    publiziere(t) -> setzt haus/wallbox/ladeziel_soll (retained) auf "aus" oder die Zahl als Text
+    """
+
+    def __init__(self, sende, publiziere, jetzt=time.monotonic):
+        self._sende, self._publiziere, self._jetzt = sende, publiziere, jetzt
+        self.rev = None
+        self.worker_soll = None
+        self.broker_soll = None     # None = noch keine Nachricht (Topic fehlt = "aus")
+        self.ist = {}               # "ziel" -> "aus" | Zahl als Text, "status" -> einer aus LADEZIEL_STATUS
+        self._ist_gesendet = None
+        self._ist_zeit = None
+
+    # --- MQTT-Seite
+    def broker_nachricht(self, roh):
+        self.broker_soll = ladeziel_normalisieren(roh)
+
+    def ist_nachricht(self, topic, roh):
+        try:
+            text = roh.decode("utf-8").strip() if isinstance(roh, (bytes, bytearray)) else str(roh).strip()
+        except UnicodeDecodeError:
+            return
+        if topic == TOPIC_LADEZIEL_STATUS:
+            if text in LADEZIEL_STATUS:
+                self.ist["status"] = text
+        elif text == "aus" or ladeziel_normalisieren(text) != "aus":
+            self.ist["ziel"] = ladeziel_normalisieren(text)
+
+    # --- Worker-Seite
+    def abgleich(self, antwort):
+        """antwort = Antwort von GET /wallbox. Gibt True zurueck, wenn sie das Ladeziel enthielt."""
+        try:
+            z = antwort["ladeziel"]
+            roh = z["soll"]
+            rev = int(z["rev"])
+        except (KeyError, TypeError, ValueError):
+            return False   # Worker kennt das Ladeziel (noch) nicht
+        soll = ladeziel_normalisieren(roh)
+        if soll == "aus" and roh != "aus":
+            return False   # ungueltiger Wert im Worker: nichts anfassen
+
+        if self.rev is None:
+            # Erster Abgleich nach dem Start: der Stand im Broker gilt (die Wallbox rechnet damit)
+            self.rev, self.worker_soll = rev, soll
+            if self.broker_soll is None:
+                if soll != "aus":
+                    self._publiziere(soll)
+                    log.info("Ladeziel: Broker hatte nichts, Worker-Stand %s gesetzt", soll)
+                self.broker_soll = soll
+            elif self.broker_soll != soll:
+                self._an_worker(self.broker_soll)
+            return True
+
+        if rev != self.rev:
+            # neuer Wunsch im Worker (App): er gewinnt und geht an den Broker
+            self.rev, self.worker_soll = rev, soll
+            if self.broker_soll != soll:
+                self._publiziere(soll)
+                self.broker_soll = soll
+                log.info("Ladeziel: neuer Wunsch aus der App: %s", soll)
+        elif self.broker_soll is not None and self.broker_soll != self.worker_soll:
+            # Aenderung auf der Heimseite (Pi-Webseite): zurueck an den Worker
+            self._an_worker(self.broker_soll)
+        return True
+
+    def _an_worker(self, text):
+        status, d = self._sende({"ladeziel": ladeziel_fuer_worker(text), "ladezielBasisRev": self.rev})
+        if status == 200:
+            try:
+                self.rev = int(d["ladeziel"]["rev"])
+            except (KeyError, TypeError, ValueError):
+                log.warning("Ladeziel: Antwort des Workers ohne rev")
+                return
+            self.worker_soll = text
+            log.info("Ladeziel: Aenderung am Broker an den Worker gemeldet: %s", text)
+        elif status == 409:
+            log.info("Ladeziel: Worker hat einen neueren Wunsch, der Stand vom Broker wird verworfen")
+        else:
+            log.warning("Ladeziel: Worker lehnt die Meldung ab (HTTP %s)", status)
+
+    def ist_melden(self):
+        """Meldet, womit die Wallbox rechnet: bei Aenderung, sonst alle IST_HERZSCHLAG_S."""
+        if "ziel" not in self.ist or "status" not in self.ist:
+            return False
+        jetzt = self._jetzt()
+        if self._ist_zeit is not None and jetzt - self._ist_zeit < IST_MIN_ABSTAND_S:
+            return False
+        aktuell = dict(self.ist)
+        if aktuell == self._ist_gesendet and jetzt - self._ist_zeit < IST_HERZSCHLAG_S:
+            return False
+        status, _ = self._sende({"ladezielIst": {"ziel": ladeziel_fuer_worker(aktuell["ziel"]), "status": aktuell["status"]}})
+        self._ist_zeit = jetzt   # auch nach einer Ablehnung nicht im Sekundentakt wiederholen
+        if status != 200:
+            log.warning("Ladeziel: Worker lehnt die Ist-Meldung ab (HTTP %s)", status)
+            return False
+        self._ist_gesendet = aktuell
+        return True
+
+
+def reserve_schleife(abgleich, stopp, intervall_s, vorrang=None, ladeziel=None):
     """Fragt alle intervall_s Sekunden den Worker und meldet die Ist-Werte der Wallbox; mit vorrang auch den Vorrang
-    Boiler/Auto (aus derselben Antwort)."""
+    Boiler/Auto, mit ladeziel das Ladeziel an der Wallbox (aus derselben Antwort)."""
     erster = True
     while not stopp.is_set():
         if erster:
@@ -553,6 +689,8 @@ def reserve_schleife(abgleich, stopp, intervall_s, vorrang=None):
                 abgleich.ist_melden()
                 if vorrang is not None and vorrang.abgleich(abgleich.antwort):
                     vorrang.ist_melden()
+                if ladeziel is not None and ladeziel.abgleich(abgleich.antwort):
+                    ladeziel.ist_melden()
         except Exception:   # noqa: BLE001 - die Schleife darf nie sterben
             log.exception("Wallbox-Reserve: unerwarteter Fehler")
         stopp.wait(intervall_s)
@@ -591,6 +729,7 @@ def main():
     wallbox_url = env("WALLBOX_URL")
     reserve = None
     vorrang = None
+    ladeziel = None
     if wallbox_url and pumpwerk_token:
         def reserve_hole():
             return hole_json(wallbox_url)
@@ -604,6 +743,7 @@ def main():
         reserve = ReserveAbgleich(reserve_hole, reserve_sende, reserve_publiziere)
         reserve.broker_bereit = client.is_connected
         vorrang = VorrangAbgleich(reserve_sende, lambda text: client.publish(TOPIC_VORRANG, text, qos=1, retain=True))
+        ladeziel = LadezielAbgleich(reserve_sende, lambda text: client.publish(TOPIC_LADEZIEL_SOLL, text, qos=1, retain=True))
     elif wallbox_url or env("RESERVE_INTERVALL_S"):
         log.warning("Wallbox-Reserve AUS: WALLBOX_URL und PUMPWERK_TOKEN muessen beide gesetzt sein")
 
@@ -614,7 +754,8 @@ def main():
             c.subscribe(TOPIC_PUMPWERK_EREIGNIS, qos=1)   # nach jedem Verbinden neu (clean session)
         if reserve is not None:
             for t in (TOPIC_RESERVE_SOLL, TOPIC_RESERVE_IST_W, TOPIC_RESERVE_QUELLE, TOPIC_RESERVE_POTI,
-                      TOPIC_VORRANG, TOPIC_VORRANG_BOILER, TOPIC_VORRANG_WALLBOX):
+                      TOPIC_VORRANG, TOPIC_VORRANG_BOILER, TOPIC_VORRANG_WALLBOX,
+                      TOPIC_LADEZIEL_SOLL, TOPIC_LADEZIEL_IST, TOPIC_LADEZIEL_STATUS):
                 c.subscribe(t, qos=1)
 
     def nachricht(_c, _userdata, msg):
@@ -630,6 +771,12 @@ def main():
                 return
             if msg.topic in (TOPIC_VORRANG_BOILER, TOPIC_VORRANG_WALLBOX):
                 vorrang.ist_nachricht(msg.topic, msg.payload)
+                return
+            if msg.topic == TOPIC_LADEZIEL_SOLL:
+                ladeziel.broker_nachricht(msg.payload)
+                return
+            if msg.topic in (TOPIC_LADEZIEL_IST, TOPIC_LADEZIEL_STATUS):
+                ladeziel.ist_nachricht(msg.topic, msg.payload)
                 return
         if warteschlange is None or msg.topic != TOPIC_PUMPWERK_EREIGNIS:
             return
@@ -660,7 +807,7 @@ def main():
 
     if reserve is not None:
         threading.Thread(target=reserve_schleife, name="wallbox-reserve", daemon=True,
-                         args=(reserve, stopp, int(env("RESERVE_INTERVALL_S", "10")), vorrang)).start()
+                         args=(reserve, stopp, int(env("RESERVE_INTERVALL_S", "10")), vorrang, ladeziel)).start()
         log.info("Wallbox-Reserve und Vorrang Boiler/Auto per App eingeschaltet (%s)", wallbox_url)
 
     worker_fehler = 0   # gescheiterte Abrufe in Folge (Diagnose)

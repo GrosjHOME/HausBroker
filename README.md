@@ -104,7 +104,7 @@ der Boiler nimmt die PV-Leistung zuerst vom Broker. Die Ereignisse des Pumpwerks
 | `haus/wallbox/phasen` `…/pv_leistung_w` `…/boiler_leistung_w` `…/reserve_leistung_w` `…/energie_ladevorgang_roh` | ja | `1` oder `3` Phasen; PV-, Boiler- und Reserveleistung in W, mit denen gerechnet wurde; Energie des Ladevorgangs unverändert aus Register 430/431 (Einheit ungeklärt) | Wallbox-Steuerung |
 | `haus/wallbox/reserve_soll` | ja | **Reserveleistung per App**, gesetzt per Dashboard (über Worker und Bridge), Web-Ansicht oder `mosquitto_pub`: `poti` (Standard, auch wenn das Topic fehlt) oder Watt von −11000 bis 11000, siehe unten | Benutzer `stefan`, Bridge, Wallbox-Steuerung (bei Poti-Impuls) |
 | `haus/wallbox/reserve_quelle` `…/reserve_poti_w` | ja | `poti` / `app`: woher die Reserve des letzten Regelzyklus kam; Stellung des Potis in W (auch im App-Modus) | Wallbox-Steuerung |
-| `haus/wallbox/ladeziel_soll` | ja | **Ladeziel an der Wallbox**, gesetzt per Web-Ansicht oder `mosquitto_pub`: `aus` (Standard, auch wenn das Topic fehlt) oder ganze Zahl von 30 bis 100 (%), siehe unten | Benutzer `stefan` |
+| `haus/wallbox/ladeziel_soll` | ja | **Ladeziel an der Wallbox**, gesetzt per Web-Ansicht Dashboard (über Worker und Bridge) oder `mosquitto_pub`: `aus` (Standard, auch wenn das Topic fehlt) oder ganze Zahl von 30 bis 100 (%), siehe unten | Benutzer `stefan`, Bridge |
 | `haus/wallbox/ladeziel` `…/ladeziel_status` | ja | `aus` oder das Ziel in %, mit dem die Wallbox im letzten Regelzyklus gerechnet hat; `aus` / `offen` (Ziel nicht erreicht, Laden frei) / `erreicht` (Stromvorgabe 0 A) / `kein_wert` (kein frischer Ladezustand, lädt ohne Grenze) | Wallbox-Steuerung |
 | `haus/wallbox/pv_quelle` | ja | `mqtt` oder `thingspeak`: woher die PV-Leistung des letzten Regelzyklus kam | Wallbox-Steuerung |
 | `haus/wallbox/prioritaet` | ja | `boiler` / `auto`: so hat die Wallbox im letzten Regelzyklus gerechnet (bei `auto` ist `boiler_leistung_w` = `0`, nichts abgezogen) | Wallbox-Steuerung |
@@ -179,7 +179,10 @@ beendet die **Wallbox** das Laden: Hat das Auto den Stand aus `haus/wallbox/lade
 
 - **Wert:** `aus` oder eine ganze Zahl von 30 bis 100 (%). Alles andere oder eine gelöschte Nachricht heisst `aus`.
 - **Setzen:** auf der Web-Seite des Pi (Karte «Ladeziel an der Wallbox»: Schieber, 50 / 80 / 100 %, Aus; Benutzer `stefan`) oder
-  `mosquitto_pub -u stefan -P <Passwort> -r -t haus/wallbox/ladeziel_soll -m 70` bzw. `-m aus`. Das Dashboard folgt später.
+  `mosquitto_pub -u stefan -P <Passwort> -r -t haus/wallbox/ladeziel_soll -m 70` bzw. `-m aus`, oder im Dashboard (Wallbox-Tab, auch von unterwegs).
+- **Von unterwegs:** Die Bridge gleicht `ladeziel_soll` mit dem Cloudflare Worker ab (Feld `ladeziel` von `/wallbox`, im selben Abruf wie
+  Reserve und Vorrang, gleiche Regeln: App-Wunsch geht an den Broker, Änderung auf der Pi-Seite zurück an den Worker, nach einem Neustart
+  gewinnt der Broker) und meldet `ladeziel` und `ladeziel_status` der Wallbox zurück.
 - **Ladezustand:** `haus/auto/ladezustand_prozent` vom Tibber-Poller (alle 5 min). Die Wallbox verwendet nur Werte, die sie selbst live
   empfangen hat und die höchstens 20 min alt sind. Fehlt ein solcher Wert (Poller steht, Broker weg, Wallbox gerade neu gestartet), gilt das
   Ladeziel **nicht** und sie lädt ohne Grenze (`ladeziel_status` = `kein_wert`).

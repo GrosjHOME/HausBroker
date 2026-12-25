@@ -378,5 +378,132 @@ class VorrangTest(unittest.TestCase):
         self.assertEqual(a.antwort, {"soll": "poti", "rev": 0})
 
 
+class LadezielWelt:
+    """Gespielter Worker (nur der Teil "ladeziel") und Broker."""
+
+    def __init__(self, soll="aus", rev=0):
+        self.worker = {"soll": soll, "rev": rev}
+        self.posts = []
+        self.publiziert = []
+        self.post_status = 200
+        self.jetzt = 1000.0
+
+    def antwort(self):
+        return {"soll": "poti", "rev": 0, "ladeziel": dict(self.worker)}
+
+    def sende(self, body):
+        self.posts.append(body)
+        if self.post_status != 200:
+            return self.post_status, {}
+        if "ladeziel" in body and body["ladeziel"] != self.worker["soll"]:
+            self.worker = {"soll": body["ladeziel"], "rev": self.worker["rev"] + 1}
+        return 200, self.antwort()
+
+    def abgleich(self):
+        return hb.LadezielAbgleich(self.sende, self.publiziert.append, jetzt=lambda: self.jetzt)
+
+
+class LadezielTest(unittest.TestCase):
+    def test_normalisieren(self):
+        n = hb.ladeziel_normalisieren
+        for roh, soll in ((b"80", "80"), ("30", "30"), (100, "100"), (80.0, "80"), (" 50 ", "50"), (b"aus", "aus"),
+                          (b"", "aus"), (b"29", "aus"), (b"101", "aus"), (b"80.5", "aus"), (80.5, "aus"), (b"-80", "aus"),
+                          (b"\xff", "aus"), (True, "aus"), (None, "aus"), (b"0080", "aus")):
+            self.assertEqual(n(roh), soll, roh)
+
+    def test_alter_worker_ohne_ladeziel_tut_nichts(self):
+        w = LadezielWelt()
+        a = w.abgleich()
+        a.broker_nachricht(b"80")
+        self.assertFalse(a.abgleich({"soll": "poti", "rev": 3}))
+        self.assertFalse(a.abgleich({"ladeziel": {"soll": 250, "rev": 1}}))   # ungueltiger Wert im Worker
+        self.assertEqual((w.posts, w.publiziert), ([], []))
+
+    def test_start_topic_fehlt(self):
+        w = LadezielWelt("aus", 0)
+        a = w.abgleich()
+        self.assertTrue(a.abgleich(w.antwort()))
+        self.assertEqual((w.posts, w.publiziert), ([], []))
+        w2 = LadezielWelt(70, 4)
+        a2 = w2.abgleich()
+        a2.abgleich(w2.antwort())
+        self.assertEqual((w2.posts, w2.publiziert), ([], ["70"]))
+
+    def test_start_broker_gewinnt(self):
+        w = LadezielWelt("aus", 5)
+        a = w.abgleich()
+        a.broker_nachricht(b"80")
+        a.abgleich(w.antwort())
+        self.assertEqual(w.posts, [{"ladeziel": 80, "ladezielBasisRev": 5}])
+        self.assertEqual(w.publiziert, [])
+        self.assertEqual((a.rev, a.worker_soll), (6, "80"))
+        a.abgleich(w.antwort())
+        self.assertEqual(len(w.posts), 1)
+
+    def test_wunsch_aus_der_app_geht_an_den_broker(self):
+        w = LadezielWelt(80, 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"80")
+        a.abgleich(w.antwort())
+        w.worker = {"soll": 55, "rev": 2}
+        a.abgleich(w.antwort())
+        self.assertEqual(w.publiziert, ["55"])
+        a.broker_nachricht(b"55")
+        a.abgleich(w.antwort())
+        w.worker = {"soll": "aus", "rev": 3}
+        a.abgleich(w.antwort())
+        self.assertEqual((w.publiziert, w.posts), (["55", "aus"], []))
+
+    def test_pi_webseite_geht_an_den_worker(self):
+        w = LadezielWelt(80, 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"80")
+        a.abgleich(w.antwort())
+        a.broker_nachricht(b"aus")
+        a.abgleich(w.antwort())
+        self.assertEqual(w.posts, [{"ladeziel": "aus", "ladezielBasisRev": 1}])
+        self.assertEqual((w.worker["soll"], w.publiziert), ("aus", []))
+
+    def test_gleichzeitig_gewinnt_die_app_und_409(self):
+        w = LadezielWelt(80, 1)
+        a = w.abgleich()
+        a.broker_nachricht(b"80")
+        a.abgleich(w.antwort())
+        a.broker_nachricht(b"60")                    # Pi-Seite ...
+        w.worker = {"soll": 100, "rev": 2}           # ... und gleichzeitig die App
+        a.abgleich(w.antwort())
+        self.assertEqual((w.publiziert, w.posts), (["100"], []))
+        a.broker_nachricht(b"100")
+        a.abgleich(w.antwort())
+        a.broker_nachricht(b"40")
+        w.post_status = 409
+        a.abgleich(w.antwort())
+        self.assertEqual((a.rev, a.worker_soll), (2, "100"))
+
+    def test_ist_meldung(self):
+        w = LadezielWelt(80, 1)
+        a = w.abgleich()
+        self.assertFalse(a.ist_melden())
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_IST, b"80")
+        self.assertFalse(a.ist_melden())             # Status fehlt noch
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_STATUS, b"offen")
+        self.assertTrue(a.ist_melden())
+        self.assertEqual(w.posts, [{"ladezielIst": {"ziel": 80, "status": "offen"}}])
+        w.jetzt += hb.IST_MIN_ABSTAND_S + 1
+        self.assertFalse(a.ist_melden())             # unveraendert
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_STATUS, b"quatsch")
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_IST, b"250")
+        self.assertFalse(a.ist_melden())
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_STATUS, b"erreicht")
+        self.assertTrue(a.ist_melden())
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_IST, b"aus")
+        a.ist_nachricht(hb.TOPIC_LADEZIEL_STATUS, b"aus")
+        w.jetzt += hb.IST_MIN_ABSTAND_S + 1
+        self.assertTrue(a.ist_melden())
+        self.assertEqual(w.posts[-1], {"ladezielIst": {"ziel": "aus", "status": "aus"}})
+        w.jetzt += hb.IST_HERZSCHLAG_S + 1
+        self.assertTrue(a.ist_melden())              # Herzschlag
+
+
 if __name__ == "__main__":
     unittest.main()
