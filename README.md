@@ -421,7 +421,8 @@ Später, wenn alles läuft, eine der beiden Varianten:
 ThingSpeak-Kanal 3514838, mit denselben Feldern wie bisher (das Dashboard bleibt unverändert). Es ersetzt den
 Val-Town-Poller `id3.ts`: Val Town bekommt von Tibber seit kurzem nur noch `403 Forbidden`, und Val Town
 schaltet 2027 ab. Der Poller braucht Python 3 und für MQTT `python3-paho-mqtt` (installiert `setup.sh`). Ein Lauf
-alle 5 Minuten über `systemd/hausbroker-tibber.timer`.
+alle 5 Minuten über `systemd/hausbroker-tibber.timer` (nach der Uhr, Minute 3, 8, 13 …; ist der Poller einmal eingerichtet,
+zieht `setup.sh` Skript und Dienstdateien bei jedem Lauf nach).
 
 **MQTT:** Dieselben Werte gehen bei jedem Lauf zusätzlich retained an den lokalen Broker (`haus/auto/…`, Tabelle
 oben). Der Logger sammelt sie dadurch mit, und die Wallbox könnte sie später lesen. ThingSpeak und MQTT werden

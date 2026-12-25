@@ -2,9 +2,12 @@
 Description=ID.3-Ladezustand von Tibber alle 5 Minuten abfragen
 
 [Timer]
-OnBootSec=2min
-OnUnitActiveSec=5min
-# Zeitversatz abseits der Viertelstunden-Marken (:00/:15/:30/:45)
+# Nach der Uhr (Minute 3, 8, 13, ... 58), nicht relativ zum Hochfahren oder zum letzten Lauf: Die alten Ausloeser
+# OnBootSec=2min + OnUnitActiveSec=5min blieben nach einem Neustart fuer immer stehen, wenn der Timer erst spaeter als
+# 2 min nach dem Hochfahren aktiv wurde (systemd verwirft dann den einmaligen Start-Ausloeser, und der 5-Minuten-Takt
+# zaehlt erst ab einem ersten Lauf, den es nie gab). OnCalendar hat immer einen naechsten Termin.
+OnCalendar=*:03/5
+# bis zu 60 s Streuung; mit dem Raster oben bleibt der Lauf abseits der Viertelstunden-Marken (:00/:15/:30/:45)
 RandomizedDelaySec=60
 AccuracySec=30s
 

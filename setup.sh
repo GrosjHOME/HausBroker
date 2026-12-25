@@ -138,6 +138,19 @@ systemctl daemon-reload
 systemctl enable hausbroker-diagnose
 systemctl restart hausbroker-diagnose
 
+# Tibber-Poller: nur aktualisieren, wenn er schon von Hand eingerichtet wurde (README, ID.3-Ladezustand) - Skript und
+# Dienstdateien aus dem Repo nachziehen und den Timer neu laden, damit Aenderungen am Timer auch ankommen.
+if [ -f "$TENV" ] && [ -f /etc/systemd/system/hausbroker-tibber.timer ]; then
+  echo "== Tibber-Poller (ID.3) aktualisieren"
+  install -d /opt/hausbroker/tibber
+  install -m 755 "$REPO/tibber/tibber_poller.py" /opt/hausbroker/tibber/
+  install -m 644 "$REPO/systemd/hausbroker-tibber.service" "$REPO/systemd/hausbroker-tibber.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  if systemctl is-enabled --quiet hausbroker-tibber.timer; then
+    systemctl restart hausbroker-tibber.timer
+  fi
+fi
+
 echo "== Monatsbericht (Mail am 1. des Monats)"
 MENV=/etc/hausbroker/monatsbericht.env
 install -d /opt/hausbroker/monatsbericht
