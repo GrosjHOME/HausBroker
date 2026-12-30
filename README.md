@@ -186,6 +186,8 @@ beendet die **Wallbox** das Laden: Hat das Auto den Stand aus `haus/wallbox/lade
 - **Ladezustand:** `haus/auto/ladezustand_prozent` vom Tibber-Poller (alle 5 min). Die Wallbox verwendet nur Werte, die sie selbst live
   empfangen hat und die höchstens 20 min alt sind. Fehlt ein solcher Wert (Poller steht, Broker weg, Wallbox gerade neu gestartet), gilt das
   Ladeziel **nicht** und sie lädt ohne Grenze (`ladeziel_status` = `kein_wert`).
+- **Ziel 100 %:** Die Wallbox begrenzt nicht (Status immer `offen`), das Auto beendet das Laden selbst. So laufen die letzte Ladephase und
+  der Zellenausgleich fertig, und für die Standklimatisierung bleibt Strom.
 - **Wieder laden:** erst wenn der Ladezustand 3 Prozentpunkte unter dem Ziel liegt, oder wenn das Ziel erhöht oder ausgeschaltet wird.
 - **Grenzen:** wirkt nur an dieser Wallbox; das Ziel im Auto muss höher stehen; wegen des 5-Minuten-Takts endet das Laden etwas über dem Ziel
   (bei 11 kW rund 1,5 %). Gilt immer, auch beim Laden mit Netzstrom (negative Reserve).

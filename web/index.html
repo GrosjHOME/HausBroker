@@ -106,7 +106,7 @@
     <button id="ladeziel-setzen" type="button" disabled>Setzen</button>
     <button id="ladeziel-aus" type="button" disabled>Aus</button>
   </div>
-  <small id="ladeziel-hinweis">Zum Setzen oben anmelden. Die Wallbox gibt 0 A vor, sobald das Auto das Ziel erreicht hat (nur an dieser Wallbox; das Ziel im Auto muss höher stehen).</small>
+  <small id="ladeziel-hinweis">Zum Setzen oben anmelden. Die Wallbox gibt 0 A vor, sobald das Auto das Ziel erreicht hat (nur an dieser Wallbox; das Ziel im Auto muss höher stehen). Bei 100 % begrenzt die Wallbox nicht.</small>
 </div>
 <div id="gruppen"></div>
 
@@ -212,7 +212,8 @@ function ladezielAnzeigen() {
   const s = { aus: 'kein Ladeziel', offen: 'Ziel noch nicht erreicht, Laden frei', erreicht: 'Ziel erreicht, Wallbox gibt 0 A vor',
               kein_wert: 'kein aktueller Ladezustand – lädt ohne Grenze' }[ladeziel.status];
   let t = 'Wallbox rechnet mit: ' + (ladeziel.ist === null ? '–' : ladeziel.ist === 'aus' ? 'aus' : ladeziel.ist + ' %');
-  if (s && ladeziel.ist !== 'aus') t += ' · ' + s;
+  const s100 = Number(ladeziel.ist) === LADEZIEL_MAX && ladeziel.status === 'offen';
+  if (s && ladeziel.ist !== 'aus') t += ' · ' + (s100 ? 'bei 100 % begrenzt die Wallbox nicht, das Auto beendet das Laden selbst' : s);
   if (ladeziel.auto !== null) t += ' · Auto ' + ladeziel.auto + ' %';
   el('ladeziel-ist').textContent = t;
   if (ladeziel.soll !== null) {
